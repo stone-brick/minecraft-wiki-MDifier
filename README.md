@@ -307,7 +307,11 @@ convert("铁锭", template_cache=shared)  # 复用上一调用展开的模板
 from minecraft_wiki_mdifier.formatters import MinecraftColorFormatter
 
 f = MinecraftColorFormatter()
-f.clean("&e黄色&r重置")  # '[yellow]黄色[reset]重置'
+# 仅用于已确认来自 Minecraft minetip 的格式化字段
+runs = f.parse_formatted("&e黄色&r重置")
+assert f.render_formatted(runs) == "[yellow]黄色[reset]重置"
+# 普通文本不猜测 & 码；R&D、AT&T、URL 等原样保留
+assert f.clean("R&D") == "R&D"
 ```
 
 ## 模板处理

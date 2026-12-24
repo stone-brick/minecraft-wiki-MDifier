@@ -22,6 +22,7 @@
 - `TemplateExpander._parse_expanded_html` 以完整 parser output 为解析/渲染根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
 - 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。
 - `mcui` 有专用 `_render_mcui`，把结构化网格文本放进 fenced `text` 代码块；`_parse_grid_input` 忽略隐藏的 `searchaux` 间隔，只计 `invslot`，不会再把 3 列变成 6 列。
+- mcui 物品标题从 DOM 来源分流：`data-minetip-title` 明确标记的字段解析为带颜色标签的标题；旧式合并的 `title` 仅在包含可信 `&/` 分隔结构时取标题行并保留样式；普通 `<a title>`、纯文本和没有结构标记的 title 永远不猜测 `&`，因此 `R&D`、`AT&T` 与 URL 不会被误改。
 - URL 相对目标通过 `_rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
 - `_replace_mediawiki_blocks` 在单个模板展开/渲染异常或返回 `[[:Template:…]]` 时保留原始占位符，并通过回调把模板名记入当前 `MarkdownConverter._unresolved`；因此 `unresolved_templates`/`BatchConvertResult.unresolved` 可用于诊断，`failed` 只表示整页任务异常。
 
@@ -40,7 +41,7 @@
 | `cache.py` | 模板结果持久缓存：原时间戳 TTL、原子替换、合并写入、prune、统计 |
 | `config.py` | 按字段类型处理配置/环境变量、TOML 转义与原子保存 |
 | `exceptions.py` | 异常层级（含 ConfigError） |
-| `formatters.py` | `MinecraftColorFormatter`：Minecraft 颜色代码转换，保留单个 `/` 和未知 `&x` |
+| `formatters.py` | `MinecraftColorFormatter`：仅把可信 minetip 字段解析为 `FormattedRun(text,tags)` 结构化文本运行；普通文本的 `clean` 只规范化空白，不解释 `&` 或 `/` |
 | `_session.py` | HTTP Session 工厂：统一 UA、GET/POST 的只读重试和适配器 |
 | `_validators.py` | `validate_lang` 等输入验证 |
 

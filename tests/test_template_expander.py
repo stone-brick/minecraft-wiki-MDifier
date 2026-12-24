@@ -449,3 +449,53 @@ class TestExpandCaching:
         assert results[0] == results[1]
         assert len(shared_cache) == 1
         assert mock_instance.post.call_count == 1
+
+
+class TestItemTitleStyleSource:
+    """物品标题从 DOM minetip 字段保留样式，不猜测普通文本中的 &。"""
+
+    def setup_method(self):
+        self.expander = TemplateExpander("zh", template_cache={})
+
+    def _item(self, attrs: str, inner: str = "") -> BeautifulSoup:
+        return BeautifulSoup(
+            f'<span class="invslot"><span class="invslot-item" {attrs}>{inner}</span></span>',
+            "html.parser",
+        ).find(class_="invslot-item")
+
+    def test_explicit_minetip_title_is_parsed(self):
+        item = self._item(
+            'data-minetip-title="&amp;eBolt Armor Trim" '
+            'data-minetip-text="&amp;7Smithing Template//Applies to:"'
+        )
+        assert self.expander._format_item(item) == "[yellow]Bolt Armor Trim"
+
+    def test_legacy_minetip_title_keeps_color_but_drops_tooltip(self):
+        item = self._item(
+            'title="&amp;e哨兵盔甲纹饰&amp;/&amp;7锻造模板&amp;r//&amp;7可应用于：&amp;r/&amp;9 盔甲" '
+            'data-image="x"',
+            '<a title="哨兵盔甲纹饰"></a>',
+        )
+        assert self.expander._format_item(item) == "[yellow]哨兵盔甲纹饰"
+
+    def test_plain_title_with_ampersand_is_not_parsed(self):
+        item = self._item('title="R&amp;D"', '<a title="R&amp;D"></a>')
+        assert self.expander._format_item(item) == "R&D"
+
+    def test_minetip_text_only_uses_plain_anchor_title_without_parsing(self):
+        item = self._item(
+            'data-minetip-text="/&amp;7When in Main Hand:/&amp;9+2 Armor"',
+            '<a title="R&amp;D"></a>',
+        )
+        assert self.expander._format_item(item) == "R&D"
+
+    def test_output_slot_uses_same_structured_extraction(self):
+        soup = BeautifulSoup(
+            '<span class="mcui-output"><span class="invslot">'
+            '<span class="invslot-item" data-minetip-title="&amp;e哨兵盔甲纹饰">'
+            "</span></span></span>",
+            "html.parser",
+        )
+        assert self.expander._parse_output(soup.find(class_="mcui-output")) == (
+            "[yellow]哨兵盔甲纹饰"
+        )

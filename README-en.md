@@ -328,7 +328,11 @@ convert("Iron Ingot", template_cache=shared)  # reuse template expansions from e
 from minecraft_wiki_mdifier.formatters import MinecraftColorFormatter
 
 f = MinecraftColorFormatter()
-f.clean("&eYellow&rReset")  # '[yellow]Yellow[reset]Reset'
+# Only for fields known to be Minecraft minetip-formatted
+runs = f.parse_formatted("&eYellow&rReset")
+assert f.render_formatted(runs) == "[yellow]Yellow[reset]Reset"
+# Plain text is not guessed as markup; R&D, AT&T and URLs stay unchanged
+assert f.clean("R&D") == "R&D"
 ```
 
 ## Template Processing

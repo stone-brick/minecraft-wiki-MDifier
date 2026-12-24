@@ -322,7 +322,11 @@ convert("Iron Ingot", template_cache=shared)  # 前の呼び出しのテンプ�
 from minecraft_wiki_mdifier.formatters import MinecraftColorFormatter
 
 f = MinecraftColorFormatter()
-f.clean("&e黄色&rリセット")  # '[yellow]黄色[reset]リセット'
+# Minecraft minetip 由来と確認できているフィールド専用
+runs = f.parse_formatted("&e黄色&rリセット")
+assert f.render_formatted(runs) == "[yellow]黄色[reset]リセット"
+# 通常テキストは推測しない（R&D、AT&T、URL などはそのまま）
+assert f.clean("R&D") == "R&D"
 ```
 
 ## テンプレート処理

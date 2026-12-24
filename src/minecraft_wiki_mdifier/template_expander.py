@@ -435,8 +435,7 @@ class TemplateExpander:
                 if "margin-left" in style:
                     item = child.find(class_="invslot-item")
                     if item:
-                        title = self.formatter.clean(item.get("title", "?"))
-                        return title
+                        return self._item_title(item)
         return ""
 
     def _parse_grid_input(self, mcui_input) -> str:
@@ -485,11 +484,7 @@ class TemplateExpander:
 
     def _format_item(self, item) -> str:
         """格式化单个物品（含数量）"""
-        title = item.get("title")
-        if not title:
-            link = item.find("a", title=True)
-            title = link.get("title") if link else None
-        title = self.formatter.clean(title) if title else "?"
+        title = self._item_title(item)
 
         parent = item.find_parent(class_="invslot")
         if parent:
@@ -498,6 +493,40 @@ class TemplateExpander:
                 count = ss.get_text(strip=True)
                 return f"{title}x{count}"
         return title
+
+    def _item_title(self, item) -> str:
+        """从 DOM 字段提取物品标题，只对可信 minetip 字段解析样式。
+
+        MediaWiki 的现代 minetip 把格式化标题放在 ``data-minetip-title``；
+        其他语言/版本可能生成带 ``&/`` 分隔符的 ``title`` 属性。普通
+        ``<a title>`` 文本（可能是 R&D 之类）绝不经过 & 码解析器。
+        """
+        minetip_title = item.get("data-minetip-title")
+        if minetip_title:
+            return self.formatter.format_trusted_title(minetip_title) or "?"
+
+        raw_title = item.get("title")
+        if raw_title:
+            if "&/" in raw_title:
+                rendered = self.formatter.format_trusted_title(raw_title)
+                if rendered:
+                    return rendered
+            return self.formatter.clean(raw_title) or "?"
+
+        link = item.find("a", title=True)
+        if link and link.get("title"):
+            return self.formatter.clean(link.get("title")) or "?"
+
+        text = item.get_text(" ", strip=True)
+        if text:
+            return self.formatter.clean(text) or "?"
+
+        minetip_text = item.get("data-minetip-text")
+        if minetip_text:
+            rendered = self.formatter.format_trusted_title(minetip_text)
+            if rendered:
+                return rendered
+        return "?"
 
     def _parse_output(self, mcui_output) -> str:
         """输出物品"""
@@ -510,12 +539,5 @@ class TemplateExpander:
             elif "invslot" in cls:
                 item = child.find(class_="invslot-item")
                 if item:
-                    title = item.get("title")
-                    if not title:
-                        link = item.find("a", title=True)
-                        title = link.get("title") if link else None
-                    title = self.formatter.clean(title) if title else "?"
-                    ss = child.find(class_="invslot-stacksize")
-                    count = f"x{ss.get_text()}" if ss else ""
-                    return f"{title}{count}"
+                    return self._format_item(item)
         return ""
