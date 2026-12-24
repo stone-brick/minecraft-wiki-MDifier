@@ -3,9 +3,20 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from minecraft_wiki_mdifier.exceptions import InvalidInputError, PageNotFoundError, WikiAPIError
 from minecraft_wiki_mdifier.wiki import WikiFetcher, WikiPage, parse_url
+
+
+def _mock_response(status_code: int = 200, json_data=None, text: str = ""):
+    """模拟真实 Response 的属性，拼错属性名会直接报错而不是静默通过。"""
+    response = MagicMock(spec=requests.Response)
+    response.status_code = status_code
+    response.text = text
+    if json_data is not None:
+        response.json.return_value = json_data
+    return response
 
 
 class TestParseUrl:
@@ -106,10 +117,9 @@ class TestFetchViaApi:
     def test_api_200_ok(self, MockSession):
         """API 返回 200 OK → WikiPage(source="api")"""
         mock_instance = MockSession.return_value
-        mock_instance.get.return_value.json.return_value = {
-            "parse": {"wikitext": {"*": "== 页面内容 =="}}
-        }
-        mock_instance.get.return_value.status_code = 200
+        mock_instance.get.return_value = _mock_response(
+            200, json_data={"parse": {"wikitext": {"*": "== 页面内容 =="}}}
+        )
 
         fetcher = WikiFetcher("zh")
         page = fetcher.fetch_via_api("测试页面")
@@ -121,8 +131,7 @@ class TestFetchViaApi:
     def test_api_404(self, MockSession):
         """API 404 → 抛出 PageNotFoundError"""
         mock_instance = MockSession.return_value
-        mock_instance.get.return_value.raise_status.return_value = None
-        mock_instance.get.return_value.status_code = 404
+        mock_instance.get.return_value = _mock_response(404)
 
         fetcher = WikiFetcher("zh")
         with pytest.raises(PageNotFoundError):
@@ -132,28 +141,31 @@ class TestFetchViaApi:
     def test_api_500(self, MockSession):
         """API 500 → 抛出 WikiAPIError"""
         mock_instance = MockSession.return_value
-        mock_instance.get.return_value.status_code = 500
+        mock_instance.get.return_value = _mock_response(500)
 
         fetcher = WikiFetcher("zh")
-        with pytest.raises(WikiAPIError):
+        with pytest.raises(WikiAPIError, match="500"):
             fetcher.fetch_via_api("测试")
 
     @patch("minecraft_wiki_mdifier.wiki.requests.Session")
     def test_api_non_json(self, MockSession):
         """API 非 JSON 响应 → 抛出 WikiAPIError"""
         mock_instance = MockSession.return_value
-        mock_instance.get.return_value.json.side_effect = ValueError("Invalid JSON")
+        response = _mock_response(200)
+        response.json.side_effect = ValueError("Invalid JSON")
+        mock_instance.get.return_value = response
 
         fetcher = WikiFetcher("zh")
-        with pytest.raises(WikiAPIError):
+        with pytest.raises(WikiAPIError, match="非 JSON"):
             fetcher.fetch_via_api("测试")
 
     @patch("minecraft_wiki_mdifier.wiki.requests.Session")
     def test_api_no_parse_field(self, MockSession):
         """API 响应无 parse 字段 → 抛出 WikiAPIError"""
         mock_instance = MockSession.return_value
-        mock_instance.get.return_value.json.return_value = {"error": {"info": "Page not found"}}
-        mock_instance.get.return_value.status_code = 200
+        mock_instance.get.return_value = _mock_response(
+            200, json_data={"error": {"info": "Page not found"}}
+        )
 
         fetcher = WikiFetcher("zh")
         with pytest.raises(WikiAPIError):
@@ -198,14 +210,9 @@ class TestFetchFallback:
         html = "<div id='mw-content-text'><p>降级内容</p></div>"
 
         def get_side_effect(url, **kwargs):
-            m = MagicMock()
             if "api.php" in url:
-                m.status_code = 404
-                m.raise_status.side_effect = Exception("404")
-            else:
-                m.text = html
-                m.status_code = 200
-            return m
+                return _mock_response(404)
+            return _mock_response(200, text=html)
 
         mock_instance = MockSession.return_value
         mock_instance.get.side_effect = get_side_effect
@@ -225,15 +232,10 @@ class TestFetchFallback:
         html = "<div id='mw-content-text'><p>降级内容</p></div>"
 
         def get_side_effect(url, **kwargs):
-            m = MagicMock()
             if "api.php" in url:
-                m.status_code = 200
                 # 有 parse 字段但实际内容为空 → 空内容降级
-                m.json.return_value = {"parse": {"wikitext": {"*": ""}}}
-            else:
-                m.text = html
-                m.status_code = 200
-            return m
+                return _mock_response(200, json_data={"parse": {"wikitext": {"*": ""}}})
+            return _mock_response(200, text=html)
 
         mock_instance = MockSession.return_value
         mock_instance.get.side_effect = get_side_effect
@@ -249,14 +251,9 @@ class TestFetchFallback:
         """API 返回空内容和 HTML 也失败时抛出 WikiAPIError"""
 
         def get_side_effect(url, **kwargs):
-            m = MagicMock()
             if "api.php" in url:
-                m.status_code = 200
-                m.json.return_value = {"parse": {"wikitext": {"*": ""}}}
-            else:
-                m.text = "<html><body>No mw-content-text</body></html>"
-                m.status_code = 200
-            return m
+                return _mock_response(200, json_data={"parse": {"wikitext": {"*": ""}}})
+            return _mock_response(200, text="<html><body>No mw-content-text</body></html>")
 
         mock_instance = MockSession.return_value
         mock_instance.get.side_effect = get_side_effect
@@ -267,12 +264,7 @@ class TestFetchFallback:
 
     @patch("minecraft_wiki_mdifier.wiki.requests.Session")
     def test_html_404_remains_page_not_found(self, MockSession):
-        def get_side_effect(url, **kwargs):
-            response = MagicMock()
-            response.status_code = 404
-            return response
-
-        MockSession.return_value.get.side_effect = get_side_effect
+        MockSession.return_value.get.side_effect = lambda url, **kwargs: _mock_response(404)
         with pytest.raises(PageNotFoundError):
             WikiFetcher("zh").fetch("不存在的页面")
 
