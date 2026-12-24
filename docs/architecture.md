@@ -91,4 +91,8 @@ MdifierError
 
 `NetworkError` 不降级 HTML；API 缺页或异常可降级，HTML 404 保持 `PageNotFoundError`，最终缺页为退出 65。异常类均可从包根导入。
 
+## 已知限制与暂缓项
+
+- **`Only` 的结构化提示尚未接通（2026-12-25 决定暂缓）**：`pandoc_trimmer._render_only` 仍保留读取 `info["params"]` 并生成 `> 仅 条件：内容` 的分支，但 `TemplateExpander` 实际只返回 `html/raw_html/class/text/format/table/template_name`，生产路径不提供 `params`，所以总是退回 `text` 字符串。现有 `test_render_only_basic` 手工构造了生产不会出现的 `params`，不能证明该能力已实现。当前效果仅是包裹上游扁平文本，条件和内容没有独立结构化。若日后需要正式支持，应在 `TemplateExpander` 保留并稳健拆分原始模板参数（含嵌套模板/链接、命名参数和语言差异），把结构化参数交给渲染层，并用真实 `expand() → render` 集成测试替代手工 fixture；在此之前不要把它当作可用的渲染能力。
+
 API 详情、参数及语言变体支持范围见 [MediaWiki API 参考](mediawiki-api.md)。
