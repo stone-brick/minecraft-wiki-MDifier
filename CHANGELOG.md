@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Removed
 
 - 删除未使用的遗留 `parser.py` 及测试、重复缓存编码器和不可达渲染代码。
+- 删除 `_render_only` 依赖生产不存在的 `params` 的结构化死分支，`Only` 仅渲染真实的本地化 `text`。
 - 移除未经验证、混淆变量的旧性能数据；基准只使用临时缓存并隔离并发/缓存变量。
 
 ## [0.1.3] - 2026-06-18

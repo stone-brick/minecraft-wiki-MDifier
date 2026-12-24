@@ -174,12 +174,20 @@ class TestRenderOnly:
 
     def test_render_only_basic(self):
         info = {
-            "params": {"1": "Java版", "2": "仅在 Java版 可用"},
-            "text": "",
+            "text": "[仅 Java版 ]",
         }
         result = _render_only(info, "zh")
-        assert ":::Only" in result
-        assert "Java版" in result
+        assert result == ":::Only\n[仅 Java版 ]\n:::\n"
+
+    def test_render_only_uses_real_text_schema_and_ignores_legacy_params(self):
+        """TemplateExpander 不提供 params；不要重新引入对该结构的依赖。"""
+        info = {
+            "params": {"1": "Java版", "2": "不应输出的旧结构化内容"},
+            "text": "上游已本地化文本",
+        }
+        result = _render_only(info, "zh")
+        assert result == ":::Only\n上游已本地化文本\n:::\n"
+        assert "不应输出的旧结构化内容" not in result
 
 
 class TestRenderIdTable:

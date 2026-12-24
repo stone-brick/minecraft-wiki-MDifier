@@ -753,29 +753,9 @@ def _render_history_table(info: dict, lang: str) -> str:
 
 
 def _render_only(info: dict, lang: str) -> str:
-    """
-    渲染 Only 模板为版本提示格式
-    {{Only|条件|内容}}
-    输出：> 仅 条件：内容
-    """
-    params = info.get("params", info.get("text", ""))
-    if isinstance(params, str):
-        return _wrap_template("Only", params)
-
-    condition = str(params.get("1", "")).strip()
-    content = str(params.get("2", "")).strip()
-    if not content:
-        for key in sorted(params.keys(), key=lambda k: (not str(k).isdigit(), k)):
-            v = str(params[key]).strip()
-            if v and v != condition:
-                content = v
-                break
-
-    if condition and content:
-        return _wrap_template("Only", f"> 仅 {condition}：{content}")
-    elif content:
-        return _wrap_template("Only", content)
-    return ""
+    """渲染 Only 模板为上游已本地化的扁平文本，并保留模板标记。"""
+    text = str(info.get("text") or "").strip()
+    return _wrap_template("Only", text) if text else ""
 
 
 def _render_id_table(info: dict, lang: str) -> str:
