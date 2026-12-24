@@ -651,6 +651,40 @@ class TestTemplateWrappingAndDiagnostics:
         result = wikitext_to_format("ignored", expander_mock, "Test", "markdown", "zh")
         assert result == "before 提示 after"
 
+    def test_list_embedded_raw_block_uses_inline_context_not_template_name(
+        self, expander_mock, monkeypatch
+    ):
+        import pypandoc
+
+        expanded = {
+            **self.EXPANDED,
+            "html": "<span>徽章</span>",
+            "text": "徽章",
+            "class": "badge",
+            "template_name": "UnlistedInlineLike",
+        }
+        expander_mock.expand.side_effect = lambda content, title=None: expanded
+        raw = "- " + chr(96) * 3 + "{=mediawiki}\n  {{Badge|x}}\n  " + chr(96) * 3 + "\n"
+        monkeypatch.setattr(pypandoc, "convert_text", lambda *a, **kw: raw)
+        result = wikitext_to_format("ignored", expander_mock, "Test", "markdown", "zh")
+        assert result.strip() == "- 徽章"
+        assert ":::" not in result
+
+    def test_standalone_raw_block_still_gets_markers(self, expander_mock, monkeypatch):
+        import pypandoc
+
+        expanded = {
+            **self.EXPANDED,
+            "html": "<span>提示</span>",
+            "template_name": "Badge",
+        }
+        expander_mock.expand.side_effect = lambda content, title=None: expanded
+        raw = chr(96) * 3 + "{=mediawiki}\n{{Badge|x}}\n" + chr(96) * 3
+        monkeypatch.setattr(pypandoc, "convert_text", lambda *a, **kw: raw)
+        result = wikitext_to_format("ignored", expander_mock, "Test", "markdown", "zh")
+        assert ":::Badge" in result
+        assert "提示" in result
+
     def test_custom_block_markers_are_applied(self, expander_mock, monkeypatch):
         import pypandoc
 

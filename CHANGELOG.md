@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 模板展开传递页面标题并按语言/variant/标题/模板调用隔离缓存；同 key 并发只请求一次。
 - 保留完整模板 HTML（hatnote 不再遮挡成就表）；支持新版 `.infobox-rows`、跨行列矩阵和清理 history-json 标签。
 - 合成网格忽略隐藏 `searchaux` 间隔；`mcui` 使用专用代码块渲染；行内模板不加块标记。
+- Pandoc 把行内模板提升为列表内 raw block 时，按嵌在同行容器中的上下文渲染，不再依赖模板名白名单。
 - 修复表格补齐、表头 span、rowspan/colspan 数据放置、混合 `th/td` 行标题、脚注精确匹配和绝对 URL 被重写。
 - 缓存保留原始时间戳、区分过期规则、原子替换并合并写入；注入 `template_cache` 不再覆盖磁盘缓存。
 - 模板失败会实际填充 `unresolved_templates` / `unresolved`；批量保留原始抓页异常；修复空批量。

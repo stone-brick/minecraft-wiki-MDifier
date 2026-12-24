@@ -29,7 +29,6 @@ _INLINE_MODE: ContextVar[bool] = ContextVar("mdifier_inline_mode", default=False
 _UNRESOLVED_RECORDER: ContextVar[Callable[[str], None] | None] = ContextVar(
     "mdifier_unresolved_recorder", default=None
 )
-_INLINE_ONLY_RENDERERS = {"itemlink", "trimpalette", "blocklink", "el"}
 
 # =============================================================================
 # 辅助函数
@@ -233,6 +232,19 @@ def _replace_mediawiki_blocks(
         template_content = match.group(1).strip()
         if not template_content:
             return ""
+        embedded = _is_embedded_raw_block(match)
+
+        def render_result(result: dict) -> str:
+            if not embedded:
+                return _render_template_to_markdown(result, lang)
+            # Pandoc 会把列表项里的行内模板提升成 raw block；它虽占据整段
+            # fence，却仍嵌在 "- " 等行内容器中，不能插入块级模板围栏。
+            token = _INLINE_MODE.set(True)
+            try:
+                return _render_template_to_markdown(result, lang).strip()
+            finally:
+                _INLINE_MODE.reset(token)
+
         try:
             expanded = expander.expand(template_content, page_title)
             expanded_text = expanded.get("text", "")
@@ -247,9 +259,9 @@ def _replace_mediawiki_blocks(
                 if english_name:
                     retried = expander.expand(f"{{{{Trade uses|{english_name}}}}}", page_title)
                     if _has_table_data(retried):
-                        return _render_template_to_markdown(retried, lang)
+                        return render_result(retried)
 
-            return _render_template_to_markdown(expanded, lang)
+            return render_result(expanded)
         except Exception:
             _notify_unresolved(template_content)
             return match.group(0)
@@ -291,6 +303,21 @@ def _replace_mediawiki_blocks(
     return text
 
 
+def _is_embedded_raw_block(match: re.Match) -> bool:
+    """判断 fenced raw block 是否嵌在列表、表格等同一行的容器中。
+
+    Pandoc 的 raw block/inline 由语法位置决定，不等价于模板语义。例：
+    ``- ```{=mediawiki}\\n  {{ItemLink|x}}\\n  ``` `` 的 fence 前同一行
+    已有列表标记，整段替换成带换行的块级标记会破坏列表项。
+    """
+    source = match.string
+    start, end = match.span()
+    line_start = source.rfind("\n", 0, start) + 1
+    next_newline = source.find("\n", end)
+    line_end = len(source) if next_newline < 0 else next_newline
+    return bool(source[line_start:start].strip() or source[end:line_end].strip())
+
+
 # =============================================================================
 # 渲染分发（来自 v0.1.3 converter.py）
 # =============================================================================
@@ -329,7 +356,7 @@ def _render_template_to_markdown(expanded: dict, lang: str) -> str:
 
 def _wrap_template(class_name: str | None, body: str) -> str:
     """用模板标记包裹内容（class_name 为 None 时直接返回）"""
-    if not class_name or _INLINE_MODE.get() or str(class_name).lower() in _INLINE_ONLY_RENDERERS:
+    if not class_name or _INLINE_MODE.get():
         return body
     marker_open, marker_close = _WRAP_CONFIG.get()
     if not marker_open and not marker_close:

@@ -18,7 +18,7 @@
   → Markdown
 ```
 
-- `wikitext_to_format` 接受可选的 `marker_open`/`marker_close`（`{name}` 占位符）和 `on_unresolved` 回调；默认块级标记是 `:::{name}`，两参数均为空时禁用标记。标记设置通过线程安全的 contextvar 传给所有渲染器；行内模板永远不加块标记、返回纯内联文本。
+- `wikitext_to_format` 接受可选的 `marker_open`/`marker_close`（`{name}` 占位符）和 `on_unresolved` 回调；默认块级标记是 `:::{name}`，两参数均为空时禁用标记。标记设置通过线程安全的 contextvar 传给所有渲染器；行内 raw inline 永远不加块标记、返回纯内联文本。Pandoc 把行内模板提升为列表项内的 fenced raw block 时，`_is_embedded_raw_block` 根据 fence 同一行前后的非空容器内容识别内嵌上下文，也按内联渲染；真正独占一行的块仍保留标记，不依赖模板名白名单。
 - `TemplateExpander._parse_expanded_html` 以完整 parser output 为解析/渲染根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
 - 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。
 - `mcui` 有专用 `_render_mcui`，把结构化网格文本放进 fenced `text` 代码块；`_parse_grid_input` 忽略隐藏的 `searchaux` 间隔，只计 `invslot`，不会再把 3 列变成 6 列。
