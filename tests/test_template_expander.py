@@ -4,8 +4,9 @@ import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
+from bs4 import BeautifulSoup
 
-from minecraft_wiki_mdifier.exceptions import InvalidInputError
+from minecraft_wiki_mdifier.exceptions import InvalidInputError, WikiAPIError
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 
 
@@ -67,6 +68,34 @@ class TestExpand:
 
         assert result["class"] == "new"
         assert result["format"] == "text"
+
+    @patch("minecraft_wiki_mdifier.template_expander.requests.Session")
+    def test_page_title_is_sent_and_partitions_cache(self, MockSession):
+        instance = MockSession.return_value
+        instance.post.return_value.json.return_value = {
+            "parse": {"text": {"*": '<div class="hatnote">test</div>'}}
+        }
+        instance.post.return_value.status_code = 200
+        expander = TemplateExpander("zh", template_cache={})
+
+        expander.expand("{{PAGENAME}}", "铁锭")
+        expander.expand("{{PAGENAME}}", "工作台")
+        expander.expand("{{PAGENAME}}", "铁锭")
+
+        assert instance.post.call_count == 2
+        assert instance.post.call_args_list[0].kwargs["data"]["title"] == "铁锭"
+        assert instance.post.call_args_list[1].kwargs["data"]["title"] == "工作台"
+
+    @patch("minecraft_wiki_mdifier.template_expander.requests.Session")
+    def test_http_error_becomes_wiki_api_error(self, MockSession):
+        import requests
+
+        MockSession.return_value.post.return_value.raise_for_status.side_effect = (
+            requests.HTTPError("429")
+        )
+        expander = TemplateExpander("zh", template_cache={})
+        with pytest.raises(WikiAPIError):
+            expander.expand("{{Hatnote|x}}", "Test")
 
 
 class TestDetectFormat:
@@ -158,6 +187,109 @@ class TestParseTable:
         result = expander.expand("{{Crafting table|Iron Ingot}}")
 
         assert result["format"] == "mcui"
+
+    def test_hatnote_does_not_hide_following_achievement_table(self):
+        html = (
+            '<div class="mw-parser-output"><div class="hatnote">主条目：成就</div>'
+            '<table class="wikitable"><tr><th>名称</th><th>描述</th></tr>'
+            "<tr><td>成就A</td><td>说明</td></tr></table></div>"
+        )
+        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
+            html, "{{load achievements|a}}"
+        )
+        assert result["format"] == "table"
+        assert "主条目：成就" in result["html"]
+        assert ["成就A", "说明"] in result["table"]
+        assert "成就A" in result["html"]
+
+    def test_infobox_rows_table_without_json_is_structured(self):
+        html = (
+            '<div class="mw-parser-output"><table class="infobox-rows">'
+            "<tr><th>Rarity tier</th><td>Common</td></tr>"
+            "<tr><th>Renewable</th><td>Yes</td></tr></table></div>"
+        )
+        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
+            html, "{{Infobox item}}"
+        )
+        assert result["format"] == "infobox_table"
+        assert result["table"] == [["Rarity tier", "Common"], ["Renewable", "Yes"]]
+
+    def test_clean_infobox_html_preferred_over_dirty_history_json(self):
+        import json
+
+        payload = {
+            "rows": [
+                {
+                    "label": "(link to Rarity article, displayed as Rarity tier)",
+                    "field": "? (link to Category:Missing article, displayed as Missing)",
+                }
+            ]
+        }
+        html = (
+            '<div class="mw-parser-output">'
+            f'<pre class="history-json">{json.dumps(payload)}</pre>'
+            '<table class="infobox-rows"><tr><th>Rarity tier</th><td>Common</td></tr></table>'
+            "</div>"
+        )
+        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
+            html, "{{Infobox item}}"
+        )
+        assert result["format"] == "infobox_table"
+        assert result["table"] == [["Rarity tier", "Common"]]
+        assert "history-json" not in result["html"]
+        assert "link to" not in str(result["table"])
+
+    def test_dirty_history_json_fallback_is_cleaned(self):
+        import json
+
+        payload = {
+            "rows": [
+                {
+                    "label": "(link to Rarity article, displayed as Rarity tier)",
+                    "field": "? (link to Category:Missing article, displayed as Missing)",
+                }
+            ]
+        }
+        html = (
+            '<div class="mw-parser-output"><pre class="history-json">'
+            f"{json.dumps(payload)}</pre>"
+            '<table class="infobox-rows"></table></div>'
+        )
+        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
+            html, "{{Infobox item}}"
+        )
+        assert result["table"] == [["Rarity tier", "? Missing"]]
+
+    def test_table_spans_produce_rectangular_matrix(self):
+        html = (
+            '<div class="mw-parser-output"><table class="wikitable">'
+            '<tr><th rowspan="2">A</th><th colspan="2">B</th></tr>'
+            "<tr><th>Sub1</th><th>Sub2</th></tr>"
+            '<tr><td rowspan="2">x</td><td>y</td><td>z</td></tr>'
+            "<tr><td>q</td><td>r</td></tr></table></div>"
+        )
+        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(html, "{{T}}")
+        assert result["table"] == [
+            ["A", "B", ""],
+            ["", "Sub1", "Sub2"],
+            ["x", "y", "z"],
+            ["", "q", "r"],
+        ]
+
+    def test_mcui_grid_ignores_searchaux_spacing_elements(self):
+        soup = BeautifulSoup(
+            '<div class="mcui-input">'
+            '<div class="mcui-row"><span class="searchaux"></span>'
+            '<span class="invslot"><span class="invslot-item" title="铁粒"></span></span>'
+            '<span class="searchaux"></span>'
+            '<span class="invslot"><span class="invslot-item" title="铁粒"></span></span>'
+            '<span class="searchaux"></span>'
+            '<span class="invslot"><span class="invslot-item" title="铁粒"></span></span></div>'
+            "</div>",
+            "html.parser",
+        )
+        expander = TemplateExpander("zh", template_cache={})
+        assert expander._parse_grid_input(soup.find(class_="mcui-input")) == ("[铁粒|铁粒|铁粒]")
 
 
 class TestTimeoutBehavior:
@@ -316,3 +448,4 @@ class TestExpandCaching:
         assert errors[0] is None and errors[1] is None
         assert results[0] == results[1]
         assert len(shared_cache) == 1
+        assert mock_instance.post.call_count == 1

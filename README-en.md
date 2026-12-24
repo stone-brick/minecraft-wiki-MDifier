@@ -55,18 +55,11 @@ mdifier's approach:
 - Clean HTML redundant attributes while preserving semantic structure
 - Cache template expansion results to reduce API calls
 
-**Performance comparison** (converting Crafting Table, Creeper, Apple, Iron Ingot, Minecraft; 5 pages):
-
-| Approach | Time | Speedup |
-|----------|------|---------|
-| No cache, serial (baseline) | 137.40s | 1.0x |
-| No cache, concurrent | 84.13s | 1.6x |
-| With cache (cold) | 92.08s | 1.5x |
-| With cache (hot) | 3.41s | **40.3x** |
+> The old performance table mixed batch-shared cache, persistent cache, and concurrency variables and has been withdrawn. `scripts/benchmark.py` now isolates those factors and uses only a temporary cache directory; its output is a single observation, not a reproducible benchmark promise.
 
 ## Installation
 
-**Requires Python >= 3.11**
+**Requires Python >= 3.11 and a separately installed Pandoc executable** (`pypandoc` does not bundle Pandoc).
 
 ```bash
 # Install from PyPI (recommended)
@@ -74,6 +67,9 @@ pip install minecraft-wiki-mdifier
 
 # Local development
 pip install -e .
+
+# Install Pandoc for your platform, e.g. Windows: winget install --id JohnMacFarlane.Pandoc
+# Or use the Python package that bundles the binary: pip install pypandoc_binary
 ```
 
 Verify:
@@ -86,11 +82,11 @@ mdifier --version
 ## Quick Start
 
 ```bash
-# Convert page (English wiki default)
-mdifier convert "Iron Ingot"
+# Convert page (default config language is zh; specify en for English titles)
+mdifier convert "Iron Ingot" --lang en
 
 # Save to file
-mdifier convert "Iron Ingot" -o iron.md
+mdifier convert "Iron Ingot" --lang en -o iron.md
 
 # Chinese wiki
 mdifier convert "铁锭" --lang zh -o iron.md
@@ -100,11 +96,11 @@ mdifier convert "https://minecraft.wiki/wiki/Iron_Ingot"
 mdifier convert "https://zh.minecraft.wiki/铁锭"
 
 # Search
-mdifier search "diamond"
+mdifier search "diamond" --lang en
 mdifier search "钻石" --lang zh
 
 # Batch convert
-mdifier batch -t Diamond -t Iron_Ingot -o ./out
+mdifier batch -t Diamond -t Iron_Ingot --lang en -o ./out
 mdifier batch -i pages.txt -o ./out --workers 8
 mdifier batch -t Diamond --lang en --no-markers  # Disable template markers
 
@@ -144,14 +140,15 @@ result = convert_detailed("Iron Ingot")
 print(result.markdown)  # Clean text, ready for chunking and embedding
 ```
 
-**Mod Development Data Query**
-Query structured data like villager trades and mob loot:
+**Inspect detailed expansion data**
+`convert_detailed.templates` contains internal expansion entries used by this page, keyed by opaque cache keys (not semantic keys such as `trade`):
 
 ```python
 from minecraft_wiki_mdifier import convert_detailed
 
-result = convert_detailed("Armorer")
-print(result.templates["trade"][0]["wanted_item"])  # Armorer wanted item
+result = convert_detailed("Iron Ingot", lang="en")
+for entry in result.templates.values():
+    print(entry.get("template_name"), entry.get("text", "")[:120])
 ```
 
 ## CLI Reference
@@ -197,7 +194,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `-o, --output-dir` | Output directory (None → config default; None → stdout) |
 | `--workers` | Concurrent page fetches (None → config default) |
 | `--no-progress` | Disable progress bar |
-| `--marker-format` | Custom marker format `open/close` (`{name}` = template class name) |
+| `--marker-format` | Custom block marker; recommended `open||close` (`{name}` = template name; simple `open/close` also accepted) |
 | `--no-markers` | Disable template markers (`:::name`) |
 
 ### cache
@@ -257,7 +254,7 @@ for r in results[:5]:
     print(f"{r['title']}: {r['description']}")
 ```
 
-> All API parameters (`lang`, `variant`, `max_workers`, `output_dir`, etc.) are optional.
+> `lang`, `variant`, `max_workers`, and `limit` are optional. `output_dir` is a CLI-only config key, not a Python API parameter. With no explicit `lang`, URLs use their link language and plain titles use config.
 > Defaults come from `~/.config/mdifier/config.toml` or environment variables `MDIFFER_*`.
 
 ### URL Auto-Detection
@@ -295,7 +292,7 @@ c.template_marker_close = "</details>"
 CLI: `--marker-format`:
 
 ```bash
-mdifier batch -t Diamond --marker-format '<details><summary>{name}</summary>/</details>'
+mdifier batch -t Diamond --lang en --marker-format '<details><summary>{name}</summary>||</details>'
 ```
 
 ### Batch Cancellation
@@ -319,11 +316,11 @@ print(c.unresolved_templates)  # frozenset({'HistoryTable', ...})
 
 ```python
 shared = {}
-convert("Diamond", template_cache=shared)  # 24 template expansions
-convert("Iron Ingot", template_cache=shared)  # +17 new, 24 shared
+convert("Diamond", template_cache=shared)
+convert("Iron Ingot", template_cache=shared)  # reuse template expansions from earlier calls
 ```
 
-Note: `template_cache` is in-process only, no disk writes; disk cache (`~/.cache/mdifier/`) is shared across processes.
+`template_cache` is an injected in-memory dictionary for reuse across calls; injecting it does not write or overwrite the persistent cache. Without it, `convert` uses the cross-process disk cache (`~/.cache/mdifier/`). Entries are partitioned by site language, variant, page title, and template call.
 
 ### Color Codes
 
@@ -372,11 +369,11 @@ if info["size_mb"] > 100:
 ### Python Exceptions
 
 ```python
-from minecraft_wiki_mdifier import convert, InvalidInputError
+from minecraft_wiki_mdifier import convert, PageNotFoundError
 
 try:
     md = convert("nonexistent_page")
-except InvalidInputError as e:  # inherits from ValueError
+except PageNotFoundError as e:
     print(f"Failed: {e}")
 ```
 
@@ -456,6 +453,8 @@ cd minecraft-wiki-MDifier
 pip install -e ".[dev]"
 pytest
 ```
+
+See the [documentation index](./docs/README.md) for the development guide, architecture notes, and MediaWiki API reference (in Chinese).
 
 ## License
 

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from minecraft_wiki_mdifier.exceptions import NetworkError
 from minecraft_wiki_mdifier.wiki import WikiPage
 
 
@@ -122,8 +123,8 @@ class TestConvertMany:
 
             MF.return_value.fetch_many.side_effect = mock_fetch
             CO.side_effect = lambda c, p, t: _make_convert_result(t)
-            # 模拟 converter 实例的 _unresolved 集合
-            MC.return_value._unresolved = {"test_template"}
+            # 生产 converter 的只读属性（内部 _unresolved 由 _record_unresolved 更新）
+            MC.return_value.unresolved_templates = frozenset({"test_template"})
             result = convert_many(["X"])
             assert "test_template" in result.unresolved
 
@@ -139,6 +140,73 @@ class TestConvertDetailed:
         ):
             MF.return_value.fetch.return_value = _make_page("铁锭")
             MC.return_value.convert_wiki.return_value = "# 铁锭\nbody"
-            MC.return_value._template_cache = {"Hatnote": {"class": "hatnote", "text": "note"}}
+            used = {"opaque-key": {"class": "hatnote", "text": "note"}}
+            MC.return_value.expander.get_used_cache.return_value = used
             result = convert_detailed("铁锭")
-            assert result.templates == {"Hatnote": {"class": "hatnote", "text": "note"}}
+            assert result.templates == used
+
+
+class TestLanguageResolution:
+    @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
+    def test_url_language_used_when_lang_omitted(self, MockFetcher):
+        from minecraft_wiki_mdifier.lib import _resolve_and_fetch
+
+        page = WikiPage("Iron Ingot", "# x", "api")
+        MockFetcher.return_value.fetch.return_value = page
+        resolved_page, lang = _resolve_and_fetch("https://minecraft.wiki/wiki/Iron_Ingot", None)
+        assert resolved_page is page
+        assert lang == "en"
+        MockFetcher.assert_called_once_with(lang="en")
+
+    @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
+    def test_explicit_lang_overrides_url_language(self, MockFetcher):
+        from minecraft_wiki_mdifier.lib import _resolve_and_fetch
+
+        MockFetcher.return_value.fetch.return_value = WikiPage("X", "x", "api")
+        assert _resolve_and_fetch("https://minecraft.wiki/wiki/Iron_Ingot", "zh")[1] == "zh"
+        MockFetcher.assert_called_once_with(lang="zh")
+
+    @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
+    def test_plain_title_uses_config_language(self, MockFetcher, monkeypatch):
+        from minecraft_wiki_mdifier import lib as lib_mod
+        from minecraft_wiki_mdifier.lib import _resolve_and_fetch
+
+        monkeypatch.setitem(lib_mod._config, "lang", "en")
+        MockFetcher.return_value.fetch.return_value = WikiPage("X", "x", "api")
+        assert _resolve_and_fetch("Iron Ingot", None)[1] == "en"
+
+
+class TestBatchFailureAndIsolation:
+    @patch("minecraft_wiki_mdifier.lib.save_cache")
+    def test_empty_batch_returns_empty_without_touching_cache(self, mock_save):
+        from minecraft_wiki_mdifier import convert_many
+
+        result = convert_many([])
+        assert result.results == [] and result.failed == [] and result.unresolved == []
+        mock_save.assert_not_called()
+
+    @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
+    def test_original_fetch_exception_is_preserved(self, MockFetcher):
+        from minecraft_wiki_mdifier import convert_many
+
+        MockFetcher.return_value.fetch_many.return_value = [NetworkError("offline")]
+        result = convert_many(["A"], template_cache={})
+        assert result.results == []
+        assert result.failed[0][0] == "A"
+        assert result.failed[0][1].startswith("NetworkError: offline")
+
+    def test_injected_cache_is_not_flushed(self):
+        from minecraft_wiki_mdifier import lib as lib_mod
+
+        shared = {}
+        with (
+            patch.object(
+                lib_mod, "_resolve_and_fetch", return_value=(WikiPage("A", "x", "api"), "zh")
+            ),
+            patch.object(lib_mod, "MarkdownConverter") as MockConverter,
+        ):
+            MockConverter.return_value.convert_wiki.return_value = "markdown"
+            assert lib_mod.convert("A", template_cache=shared) == "markdown"
+            assert MockConverter.call_args.kwargs["template_cache"] is shared
+            assert MockConverter.call_args.kwargs["use_persistent_cache"] is False
+            MockConverter.return_value.flush_cache.assert_not_called()

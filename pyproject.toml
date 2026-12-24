@@ -51,6 +51,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 # 启用的规则集
@@ -63,11 +64,5 @@ select = [
     "UP",  # pyupgrade
 ]
 ignore = [
-    "E501",  # 行长度（由 line-length 控制）
-    "B008",  # 函数调用中的默认参数（FastAPI/click 模式常用）
+    "E501",  # 超长行允许由 formatter 处理（局部不强制换行）
 ]
-
-[tool.ruff.lint.per-file-ignores]
-# 脚本文件允许 sys.path hack 后的 import
-"convert.py" = ["E402"]
-"search.py" = ["E402"]

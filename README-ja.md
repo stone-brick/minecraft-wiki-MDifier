@@ -55,18 +55,11 @@ mdifier の解決策：
 - HTML の冗長属性をクリーニングし、セマンティック構造を保持
 - テンプレートの展開結果をキャッシュして API 呼び出しを削減
 
-**性能比較**（作業台、苦力怕、林檎、鉄錠、Minecraft の変換；5 ページ）：
-
-| アプローチ | 耗时 | 高速化 |
-| --------- | ------ | --------- |
-| キャッシュなし、直列（ベースライン） | 137.40s | 1.0x |
-| キャッシュなし、並列 | 84.13s | 1.6x |
-| キャッシュあり（コールド） | 92.08s | 1.5x |
-| キャッシュあり（ホット） | 3.41s | **40.3x** |
+> 旧性能表はバッチ内共有キャッシュ・永続キャッシュ・並列度の変数を混在させていたため撤回しました。`scripts/benchmark.py` は要因を分け、独立した一時キャッシュのみを使うように更新済みです。結果は単一の観測であり、再現可能な性能保証ではありません。
 
 ## インストール
 
-**Python >= 3.11** が必要です。
+**Python >= 3.11** と、別途インストールした Pandoc 実行ファイルが必要です（`pypandoc` は同梱しません）。Windows では例えば `winget install --id JohnMacFarlane.Pandoc`、または `pip install pypandoc_binary` を利用できます。
 
 ```bash
 # PyPI からインストール（推奨）
@@ -87,10 +80,10 @@ mdifier --version
 
 ```bash
 # ページを変換（中国語 wiki デフォルト）
-mdifier convert "Iron Ingot"
+mdifier convert "Iron Ingot" --lang en
 
 # ファイルに保存
-mdifier convert "Iron Ingot" -o iron.md
+mdifier convert "Iron Ingot" --lang en -o iron.md
 
 # 中国語 wiki
 mdifier convert "铁锭" --lang zh -o iron.md
@@ -100,11 +93,11 @@ mdifier convert "https://minecraft.wiki/wiki/Iron_Ingot"
 mdifier convert "https://ja.minecraft.wiki/wiki/鉄インゴット"
 
 # 検索
-mdifier search "diamond"
+mdifier search "diamond" --lang en
 mdifier search "ダイヤモンド" --lang ja
 
 # バッチ変換
-mdifier batch -t Diamond -t Iron_Ingot -o ./out
+mdifier batch -t Diamond -t Iron_Ingot --lang en -o ./out
 mdifier batch -i pages.txt -o ./out --workers 8
 mdifier batch -t Diamond --no-markers  # テンプレートマーカー無効化
 
@@ -151,7 +144,8 @@ print(result.markdown)  # クリーンなテキスト、チャンク化和ベク
 from minecraft_wiki_mdifier import convert_detailed
 
 result = convert_detailed("Armorer")
-print(result.templates["trade"][0]["wanted_item"])  # 防具鍛冶の欲しいアイテム
+for entry in result.templates.values():
+    print(entry.get("template_name"), entry.get("text", "")[:120])  # 内部展開エントリ
 ```
 
 ## CLI リファレンス
@@ -197,7 +191,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `-o, --output-dir` | 出力ディレクトリ（None → 設定ファイルデフォルト；None → stdout） |
 | `--workers` | 並発ページフェッチ数（None → 設定ファイルデフォルト） |
 | `--no-progress` | 進捗バーを無効化 |
-| `--marker-format` | カスタムマーカー形式 `open/close`（`{name}` = テンプレートクラス名） |
+| `--marker-format` | カスタムブロックマーカー。`open||close` を推奨（`{name}` = テンプレート名、単純な `open/close` も可） |
 | `--no-markers` | テンプレートマーカー（`:::name`）を無効化 |
 
 ### cache
@@ -292,7 +286,7 @@ c.template_marker_close = "</details>"
 CLI: `--marker-format`:
 
 ```bash
-mdifier batch -t Diamond --marker-format '<details><summary>{name}</summary>/</details>'
+mdifier batch -t Diamond --lang en --marker-format '<details><summary>{name}</summary>||</details>'
 ```
 
 ### バッチキャンセル
@@ -316,11 +310,11 @@ print(c.unresolved_templates)  # frozenset({'HistoryTable', ...})
 
 ```python
 shared = {}
-convert("Diamond", template_cache=shared)  # 24 テンプレート展開
-convert("Iron Ingot", template_cache=shared)  # +17 新規、24共有
+convert("Diamond", template_cache=shared)
+convert("Iron Ingot", template_cache=shared)  # 前の呼び出しのテンプレート展開を再利用
 ```
 
-注意：`template_cache` はプロセス内のみ、ディスク書き込みなし；ディスクキャッシュ（`~/.cache/mdifier/`）はプロセス間共有。
+`template_cache` は呼び出し間でテンプレート結果を再利用するためのメモリ内辞書です。渡した場合は永続キャッシュを書き込まず、既存のディスクキャッシュも上書きしません。渡さない場合はプロセス間のディスクキャッシュ（`~/.cache/mdifier/`）を使用します。エントリはサイト言語・variant・ページ名・テンプレート呼び出しで分離されます。
 
 ### カラーコード
 
@@ -369,11 +363,11 @@ if info["size_mb"] > 100:
 ### Python 例外
 
 ```python
-from minecraft_wiki_mdifier import convert, InvalidInputError
+from minecraft_wiki_mdifier import convert, PageNotFoundError
 
 try:
     md = convert("nonexistent_page")
-except InvalidInputError as e:  # ValueError を継承
+except PageNotFoundError as e:
     print(f"失敗: {e}")
 ```
 
@@ -407,7 +401,7 @@ MdifierError
 組み込みの `zh`（zh.minecraft.wiki）、`en`（minecraft.wiki）、`ja`（ja.minecraft.wiki）。
 中文 wiki のデフォルトバリアントは `zh-cn`，`--variant` または `config set variant` で `zh-tw` / `zh-hk` に切り替え可能。
 
-**注意**: ja wiki のコンテンツには中国語の注釈が含まれる場合がある。プログラムはデフォルトで英語原文を出力。
+**注意**: ja wiki のコンテンツには中国語の注釈が含まれる場合がある。プログラムは日本語ページをそのまま変換し、英語には翻訳しない。
 
 ## プロジェクト構造
 
@@ -453,6 +447,8 @@ cd minecraft-wiki-MDifier
 pip install -e ".[dev]"
 pytest
 ```
+
+開発手順・アーキテクチャ・MediaWiki API リファレンスは[ドキュメント一覧](./docs/README.md)（中国語）をご覧ください。
 
 ## ライセンス
 

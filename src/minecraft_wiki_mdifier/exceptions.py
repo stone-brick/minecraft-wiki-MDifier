@@ -4,9 +4,10 @@
 按错误类型分类：
 - InvalidInputError: 用户输入错误（lang、参数）
 - FetchError: 网络/Wiki API 错误
-  - PageNotFoundError: 404 / 解析缺失
-  - WikiAPIError: API 返回异常结构
-  - NetworkError: 网络层失败
+- PageNotFoundError: 页面不存在（HTTP 404）
+- WikiAPIError: API 返回异常结构
+- NetworkError: 网络层失败
+- ConfigError: 配置读取、解析或类型错误
 """
 
 import requests
@@ -38,3 +39,7 @@ class PageNotFoundError(FetchError):
 
 class CacheError(MdifierError, OSError):
     """缓存文件读写失败"""
+
+
+class ConfigError(MdifierError, ValueError):
+    """配置文件、环境变量或配置值无效"""

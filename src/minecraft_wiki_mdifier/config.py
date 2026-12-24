@@ -6,16 +6,20 @@
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
+
+from minecraft_wiki_mdifier.exceptions import ConfigError
 
 CONFIG_PATH = (
     Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "mdifier" / "config.toml"
 )
 
-# 可配置项及类型（用于类型自动推断和验证）
+# 可配置项及类型（用于验证与转换）
 CONFIG_KEYS: dict[str, type] = {
     "lang": str,
     "variant": str,
@@ -36,15 +40,60 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
-def _infer_type(value: str) -> Any:
-    """将字符串自动推断为合理类型"""
-    if value.lower() in ("true", "yes", "1"):
-        return True
-    if value.lower() in ("false", "no", "0"):
-        return False
-    if value.isdigit():
-        return int(value)
+def _coerce_value(key: str, value: Any) -> Any:
+    """按字段声明的类型转换；字符串字段绝不猜成数字或布尔。"""
+    expected = CONFIG_KEYS[key]
+    if expected is bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"true", "yes", "1", "on"}:
+                return True
+            if normalized in {"false", "no", "0", "off"}:
+                return False
+        raise ConfigError(f"配置项 {key} 需要布尔值，收到: {value!r}")
+    if expected is int:
+        if isinstance(value, bool):
+            raise ConfigError(f"配置项 {key} 需要整数，收到: {value!r}")
+        if isinstance(value, int):
+            return value
+        try:
+            return int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"配置项 {key} 需要整数，收到: {value!r}") from exc
+    if not isinstance(value, str):
+        raise ConfigError(f"配置项 {key} 需要字符串，收到: {value!r}")
     return value
+
+
+def _load_config_with_sources() -> tuple[dict[str, Any], dict[str, str]]:
+    config = DEFAULT_CONFIG.copy()
+    sources = {key: "default" for key in CONFIG_KEYS}
+
+    # 1. 读配置文件
+    if CONFIG_PATH.exists():
+        try:
+            with open(CONFIG_PATH, "rb") as handle:
+                file_config = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ConfigError(f"读取配置文件失败 ({CONFIG_PATH}): {exc}") from exc
+        defaults = file_config.get("defaults")
+        if defaults is not None and not isinstance(defaults, dict):
+            raise ConfigError("配置文件中的 defaults 必须是表")
+        for key, value in (defaults or {}).items():
+            if key in CONFIG_KEYS:
+                config[key] = _coerce_value(key, value)
+                sources[key] = "file"
+
+    # 2. 环境变量覆盖（仅已定义的 key）
+    for key in CONFIG_KEYS:
+        env_val = os.getenv(f"MDIFFER_{key.upper()}")
+        if env_val is not None:
+            config[key] = _coerce_value(key, env_val)
+            sources[key] = "env"
+
+    return config, sources
 
 
 def load_config() -> dict[str, Any]:
@@ -52,88 +101,72 @@ def load_config() -> dict[str, Any]:
     加载配置，合并三层：
     默认值 < 配置文件 < 环境变量 MDIFFER_*
     """
-    config = DEFAULT_CONFIG.copy()
+    return _load_config_with_sources()[0]
 
-    # 1. 读配置文件
-    if CONFIG_PATH.exists():
-        with open(CONFIG_PATH, "rb") as f:
-            file_config = tomllib.load(f)
-        if "defaults" in file_config:
-            for key in CONFIG_KEYS:
-                if key in file_config["defaults"]:
-                    config[key] = file_config["defaults"][key]
 
-    # 2. 环境变量覆盖（仅已定义的 key）
-    for key in CONFIG_KEYS:
-        env_val = os.getenv(f"MDIFFER_{key.upper()}")
-        if env_val is not None:
-            config[key] = _infer_type(env_val)
-
-    return config
+def load_config_with_sources() -> tuple[dict[str, Any], dict[str, str]]:
+    """一次读取同时返回配置值与每个 key 的来源。"""
+    return _load_config_with_sources()
 
 
 def get_config_source() -> dict[str, str]:
     """
     返回每个 key 的实际来源：'default' | 'file' | 'env'
     """
-    sources: dict[str, str] = {}
-    config = DEFAULT_CONFIG.copy()
+    return _load_config_with_sources()[1]
 
-    # 文件层
-    if CONFIG_PATH.exists():
-        with open(CONFIG_PATH, "rb") as f:
-            file_config = tomllib.load(f)
-        if "defaults" in file_config:
-            for key in CONFIG_KEYS:
-                if key in file_config["defaults"]:
-                    config[key] = file_config["defaults"][key]
-                    sources[key] = "file"
 
-    # 环境变量层（优先级最高）
-    for key in CONFIG_KEYS:
-        if os.getenv(f"MDIFFER_{key.upper()}") is not None:
-            sources[key] = "env"
-            config[key] = _infer_type(os.getenv(f"MDIFFER_{key.upper()}"))
-
-    # 填充未设置的 key
-    for key in CONFIG_KEYS:
-        if key not in sources:
-            sources[key] = "default"
-
-    return sources
+def _write_config_file(content: str) -> None:
+    tmp_path: str | None = None
+    try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            dir=CONFIG_PATH.parent, prefix=f"{CONFIG_PATH.name}.", suffix=".tmp"
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        os.replace(tmp_path, CONFIG_PATH)
+    except OSError as exc:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise ConfigError(f"写入配置文件失败 ({CONFIG_PATH}): {exc}") from exc
 
 
 def save_config(key: str, value: Any) -> None:
     """
-    保存配置项到文件，类型自动推断。
+    保存配置项到文件（按 CONFIG_KEYS 声明的类型转换）。
     key 必须是 CONFIG_KEYS 中定义的项。
     """
     if key not in CONFIG_KEYS:
-        raise ValueError(f"未知的配置项: {key}")
-
-    # 自动类型推断
-    if isinstance(value, str):
-        value = _infer_type(value)
-
-    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        raise ConfigError(f"未知的配置项: {key}")
+    value = _coerce_value(key, value)
 
     # 读出现有配置
-    existing: dict[str, dict[str, Any]] = {}
+    existing: dict[str, Any] = {}
     if CONFIG_PATH.exists():
-        with open(CONFIG_PATH, "rb") as f:
-            existing = tomllib.load(f)
+        try:
+            with open(CONFIG_PATH, "rb") as handle:
+                existing = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ConfigError(f"读取配置文件失败 ({CONFIG_PATH}): {exc}") from exc
 
-    existing.setdefault("defaults", {})[key] = value
+    defaults = existing.setdefault("defaults", {})
+    if not isinstance(defaults, dict):
+        raise ConfigError("配置文件中的 defaults 必须是表")
+    defaults[key] = value
 
-    # 手动写 TOML（避免引入 tomli-w 写依赖）
+    # 手动写 TOML，字符串使用 JSON 基本字符串转义（同时兼容 TOML）。
     lines = ["[defaults]\n"]
-    for k, v in existing["defaults"].items():
-        if isinstance(v, bool):
-            lines.append(f"{k} = {'true' if v else 'false'}\n")
-        elif isinstance(v, int):
-            lines.append(f"{k} = {v}\n")
-        elif isinstance(v, str):
-            lines.append(f'{k} = "{v}"\n')
+    for name, item in defaults.items():
+        if isinstance(item, bool):
+            lines.append(f"{name} = {'true' if item else 'false'}\n")
+        elif isinstance(item, int):
+            lines.append(f"{name} = {item}\n")
+        elif isinstance(item, str):
+            lines.append(f"{name} = {json.dumps(item, ensure_ascii=False)}\n")
         else:
-            lines.append(f"{k} = {v}\n")
-    CONFIG_PATH.write_text("".join(lines), encoding="utf-8")
+            raise ConfigError(f"配置项 {name} 的值类型不支持写入: {type(item).__name__}")
+    _write_config_file("".join(lines))

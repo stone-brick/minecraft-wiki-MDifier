@@ -1,58 +1,52 @@
 """测试 converter.py"""
 
+import base64
+
 from minecraft_wiki_mdifier.converter import MarkdownConverter
 
 
 class TestEncodeCacheValue:
-    """_encode_cache_value 测试"""
+    """实际使用的 TemplateExpander 缓存键编码器测试。"""
 
     def test_encode_never_contains_pipe(self):
-        """base64 编码结果中不包含 |，避免分隔符冲突"""
-        from minecraft_wiki_mdifier.converter import _encode_cache_value
+        from minecraft_wiki_mdifier.template_expander import _encode_cache_value
 
-        # 包含各种特殊字符的值
-        test_values = [
-            "a|b",
-            "x|y|z",
-            "key=value",
-            "a|b=c|d",
-            "{}|[]",
-            "中文|english",
-        ]
-        for v in test_values:
-            encoded = _encode_cache_value(v)
-            # URL-safe base64 不包含 |，确保分隔符不冲突
-            assert "|" not in encoded, f"encoded value should not contain pipe: {encoded}"
+        for value in ["a|b", "x|y|z", "key=value", "{}|[]", "中文|english"]:
+            encoded = _encode_cache_value(value)
+            assert "|" not in encoded
 
     def test_encode_decode_roundtrip(self):
-        """编码后能正确还原"""
-        from minecraft_wiki_mdifier.converter import _encode_cache_value
+        from minecraft_wiki_mdifier.template_expander import _encode_cache_value
 
-        test_values = [
-            "simple",
-            "a|b|c",
-            "key=value",
-            "mixed|a=b|normal",
-            "123|456|789",
-        ]
-        for v in test_values:
-            # 由于使用 base64，编码后直接解码应该能还原
-            import base64
+        for value in ["simple", "a|b|c", "key=value", "123|456|789"]:
+            encoded = _encode_cache_value(value)
+            assert base64.urlsafe_b64decode(encoded).decode("utf-8") == value
 
-            encoded = _encode_cache_value(v)
-            decoded = base64.urlsafe_b64decode(encoded).decode("utf-8")
-            assert decoded == v
+
+class TestMarkdownConverter:
+    def test_injected_cache_does_not_enable_persistence(self):
+        converter = MarkdownConverter(lang="zh", template_cache={})
+        assert converter._use_persistent_cache is False
+
+    def test_marker_attributes_exist_and_have_defaults(self):
+        converter = MarkdownConverter(lang="zh", use_persistent_cache=False)
+        assert converter.template_marker_open == ":::{name}\n"
+        assert converter.template_marker_close == "\n:::\n"
+
+    def test_record_unresolved_is_exposed_by_property(self):
+        converter = MarkdownConverter(lang="zh", use_persistent_cache=False)
+        converter._record_unresolved("Trade uses")
+        assert converter.unresolved_templates == frozenset({"Trade uses"})
 
 
 class TestCancelThreadSafety:
     """cancel() 和 is_cancelled() 线程安全测试"""
 
     def test_cancel_is_thread_safe(self):
-        """cancel() 从多线程并发调用时无数据竞争"""
         import threading
 
         converter = MarkdownConverter(lang="zh", use_persistent_cache=False)
-        converter._cancelled = False  # 重置状态
+        converter._cancelled = False
 
         call_count = {"cancel": 0, "check": 0}
         results = []
@@ -73,12 +67,10 @@ class TestCancelThreadSafety:
             threading.Thread(target=check_cancelled_repeatedly),
             threading.Thread(target=check_cancelled_repeatedly),
         ]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
-        # 验证 is_cancelled() 至少被调用了预期次数
         assert call_count["check"] == 200
-        # cancel 被调用至少一次后，is_cancelled 应该返回 True
         assert converter.is_cancelled() is True

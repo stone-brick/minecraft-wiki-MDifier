@@ -9,6 +9,7 @@
 
 import json
 import os
+import tempfile
 import time
 from datetime import UTC
 from pathlib import Path
@@ -39,39 +40,85 @@ def reset_persistent_cache() -> None:
     _SHARED_PERSISTENT_CACHE = None
 
 
-def load_cache() -> dict:
-    """从磁盘加载缓存；过期或不存在则返回空 dict
+def _entry_is_fresh(entry: object, now: float) -> bool:
+    """ts 缺失/非法一律视为过期；load 与 info/prune 共用同一判定。"""
+    if not isinstance(entry, dict):
+        return False
+    ts = entry.get("ts")
+    return isinstance(ts, (int, float)) and not isinstance(ts, bool) and now - ts < CACHE_TTL
 
-    Returns:
-        {cache_key: {name, class, text, html, format, table, ts}}
-    """
+
+def _read_cache_file() -> dict:
+    """读取原始带 ts 的磁盘缓存，损坏文件按空缓存处理。"""
     if not CACHE_FILE.exists():
         return {}
     try:
         data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        now = time.time()
-        # 过滤过期项（无 ts 的条目视为当前，不过期）
-        return {k: v for k, v in data.items() if now - v.get("ts", now) < CACHE_TTL}
-    except (json.JSONDecodeError, OSError):
+        return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, OSError, TypeError):
         return {}
 
 
+def _write_cache_file(data: dict) -> None:
+    """原子替换缓存文件，避免中断或并发读取看到半截 JSON。"""
+    tmp_path: str | None = None
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=CACHE_DIR, prefix=f"{CACHE_FILE.name}.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
+        os.replace(tmp_path, CACHE_FILE)
+    except (OSError, TypeError, ValueError) as exc:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise CacheError(f"缓存写入失败: {exc}") from exc
+
+
+def load_cache() -> dict:
+    """从磁盘加载缓存；过期或不存在则返回空 dict。
+
+    Returns:
+        {cache_key: {name, class, text, html, format, table}}
+        ts 只作为磁盘元数据保存，不返回给调用方。
+    """
+    now = time.time()
+    return {
+        key: {name: value for name, value in entry.items() if name != "ts"}
+        for key, entry in _read_cache_file().items()
+        if _entry_is_fresh(entry, now)
+    }
+
+
 def save_cache(cache: dict) -> None:
-    """保存缓存到磁盘（添加时间戳用于 TTL）
+    """保存缓存到磁盘，保留已有条目的原始抓取时间。
 
     Args:
-        cache: 模板缓存 dict
+        cache: 模板缓存 dict（值中不要求也不应携带 ts）
     """
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    enriched = {k: {**v, "ts": time.time()} for k, v in cache.items()}
-    try:
-        CACHE_FILE.write_text(json.dumps(enriched, ensure_ascii=False), encoding="utf-8")
-    except OSError as e:
-        raise CacheError(f"缓存写入失败: {e}") from e
+    existing = _read_cache_file()
+    now = time.time()
+    # 合并其他进程在此期间写入的未过期条目；已有条目保留原始抓取时间，
+    # 只有新加入的条目才写入当前 ts，避免整个缓存 TTL 滑动续期。
+    merged = {key: entry for key, entry in existing.items() if _entry_is_fresh(entry, now)}
+    for key, value in cache.items():
+        if not isinstance(value, dict):
+            continue
+        previous = existing.get(key)
+        ts = previous.get("ts") if isinstance(previous, dict) else None
+        if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+            ts = now
+        merged[key] = {
+            **{name: item for name, item in value.items() if name != "ts"},
+            "ts": ts,
+        }
+    _write_cache_file(merged)
 
 
 def clear_cache() -> bool:
-    """清空缓存（删除磁盘文件）
+    """清空缓存（删除磁盘文件）。
 
     Returns:
         True 如果文件存在并被删除；False 如果缓存不存在
@@ -82,8 +129,18 @@ def clear_cache() -> bool:
     return False
 
 
+def prune_cache() -> tuple[int, int]:
+    """移除过期条目，返回 (removed, remaining)。"""
+    raw = _read_cache_file()
+    now = time.time()
+    fresh = {key: entry for key, entry in raw.items() if _entry_is_fresh(entry, now)}
+    if len(fresh) != len(raw):
+        _write_cache_file(fresh)
+    return len(raw) - len(fresh), len(fresh)
+
+
 def cache_info() -> dict:
-    """返回缓存统计信息
+    """返回缓存统计信息。
 
     Returns:
         {
@@ -117,20 +174,22 @@ def cache_info() -> dict:
     info["size_bytes"] = CACHE_FILE.stat().st_size
     info["size_mb"] = round(info["size_bytes"] / 1024 / 1024, 2)
 
-    try:
-        data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        info["entries"] = len(data)
-        now = time.time()
-        ts_list = [v.get("ts", 0) for v in data.values() if "ts" in v]
-        for v in data.values():
-            ts = v.get("ts", 0)
-            if now - ts < CACHE_TTL:
-                info["fresh_entries"] += 1
-            else:
-                info["expired_entries"] += 1
-        if ts_list:
-            info["oldest_ts"] = datetime.fromtimestamp(min(ts_list), tz=UTC).isoformat()
-            info["newest_ts"] = datetime.fromtimestamp(max(ts_list), tz=UTC).isoformat()
-    except (json.JSONDecodeError, OSError):
-        pass
+    data = _read_cache_file()
+    info["entries"] = len(data)
+    now = time.time()
+    ts_list = [
+        entry["ts"]
+        for entry in data.values()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("ts"), (int, float))
+        and not isinstance(entry.get("ts"), bool)
+    ]
+    for entry in data.values():
+        if _entry_is_fresh(entry, now):
+            info["fresh_entries"] += 1
+        else:
+            info["expired_entries"] += 1
+    if ts_list:
+        info["oldest_ts"] = datetime.fromtimestamp(min(ts_list), tz=UTC).isoformat()
+        info["newest_ts"] = datetime.fromtimestamp(max(ts_list), tz=UTC).isoformat()
     return info

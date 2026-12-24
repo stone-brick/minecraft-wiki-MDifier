@@ -6,6 +6,16 @@ Minecraft Wiki MDifier
 
 __version__ = "0.1.3"
 
+from minecraft_wiki_mdifier.exceptions import (
+    CacheError,
+    ConfigError,
+    FetchError,
+    InvalidInputError,
+    MdifierError,
+    NetworkError,
+    PageNotFoundError,
+    WikiAPIError,
+)
 from minecraft_wiki_mdifier.lib import (
     BatchConvertResult,
     ConvertResult,
@@ -17,7 +27,15 @@ from minecraft_wiki_mdifier.lib import (
 
 __all__ = [
     "BatchConvertResult",
+    "CacheError",
+    "ConfigError",
     "ConvertResult",
+    "FetchError",
+    "InvalidInputError",
+    "MdifierError",
+    "NetworkError",
+    "PageNotFoundError",
+    "WikiAPIError",
     "convert",
     "convert_detailed",
     "convert_many",

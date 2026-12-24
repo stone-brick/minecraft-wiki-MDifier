@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 
-import requests  # noqa: F401
+import requests
 from bs4 import BeautifulSoup
 
 from minecraft_wiki_mdifier._session import create_session
 from minecraft_wiki_mdifier._validators import validate_lang
+from minecraft_wiki_mdifier.exceptions import WikiAPIError
 from minecraft_wiki_mdifier.formatters import MinecraftColorFormatter
 from minecraft_wiki_mdifier.wiki import LANG_CONFIG
 
@@ -31,12 +34,22 @@ def _encode_cache_value(v: str) -> str:
 FormatDetector = Callable[[object], str | None]
 FORMAT_DETECTORS: list[FormatDetector] = [
     # 1. zh wiki infobox 表格
-    lambda e: "infobox_table" if e.find(class_="infobox-row") else None,
+    lambda e: "infobox_table" if e.find(class_=["infobox-row", "infobox-rows"]) else None,
     # 2. mcui（elem 本身有 mcui class，或内部有 mcui 元素）
     lambda e: "mcui" if ("mcui" in (e.get("class") or []) or e.find(class_="mcui")) else None,
-    # 3. 一般表格（elem 是 table 且内部无 mcui）
-    lambda e: "table" if e.name == "table" and not e.find(class_="mcui") else None,
+    # 3. 一般表格（根元素是 table，或 wrapper 内包含非 mcui 的表格）
+    lambda e: (
+        "table" if (e.name == "table" or e.find("table")) and not e.find(class_="mcui") else None
+    ),
 ]
+
+_LINK_LABEL_PATTERN = re.compile(r"\(link to .*? article, displayed as (.*?)\)")
+
+
+def _clean_history_text(value: object) -> str:
+    """把 history-json 中的 HTML/链接说明文本还原成可读纯文本。"""
+    text = BeautifulSoup(str(value or ""), "html.parser").get_text(separator=" ", strip=True)
+    return _LINK_LABEL_PATTERN.sub(lambda match: match.group(1).strip(), text)
 
 
 class TemplateExpander:
@@ -57,6 +70,10 @@ class TemplateExpander:
         self.formatter = MinecraftColorFormatter()
         self._template_cache = template_cache if template_cache is not None else {}
         self._cache_lock = cache_lock if cache_lock is not None else threading.Lock()
+        # 正在展开的缓存键 -> Future；同 key 并发只发一次请求。
+        self._in_flight: dict[str, Future] = {}
+        # 本实例实际使用（命中或新展开）的缓存键，供 convert_detailed 筛选。
+        self._used_cache_keys: set[str] = set()
 
     def expand(self, template_call: str, page_title: str | None = None) -> dict:
         """
@@ -75,16 +92,52 @@ class TemplateExpander:
                 "table": 表格数据（如果有的话）
             }
         """
-        cache_key = _encode_cache_value(f"{self.variant}:{template_call}")
+        # 模板可以依赖 PAGENAME 等页面上下文，不能跨页面/跨站点复用同一条目。
+        page_context = page_title or ""
+        cache_key = _encode_cache_value(
+            f"{self.lang}:{self.variant}:{page_context}:{template_call}"
+        )
         with self._cache_lock:
             if cache_key in self._template_cache:
+                self._used_cache_keys.add(cache_key)
                 return self._template_cache[cache_key]
-        result = self._expand_via_parse(template_call)
+            future = self._in_flight.get(cache_key)
+            if future is None:
+                future = Future()
+                self._in_flight[cache_key] = future
+                owner = True
+            else:
+                owner = False
+
+        if not owner:
+            return future.result()
+
+        try:
+            result = self._expand_via_parse(template_call, page_title)
+        except BaseException as exc:
+            with self._cache_lock:
+                self._in_flight.pop(cache_key, None)
+                self._used_cache_keys.add(cache_key)
+            future.set_exception(exc)
+            raise
+
         with self._cache_lock:
             self._template_cache[cache_key] = result
+            self._used_cache_keys.add(cache_key)
+            self._in_flight.pop(cache_key, None)
+            future.set_result(result)
         return result
 
-    def _expand_via_parse(self, template_call: str) -> dict:
+    def get_used_cache(self) -> dict:
+        """返回本实例实际使用过的模板缓存条目（浅拷贝）。"""
+        with self._cache_lock:
+            return {
+                key: self._template_cache[key]
+                for key in self._used_cache_keys
+                if key in self._template_cache
+            }
+
+    def _expand_via_parse(self, template_call: str, page_title: str | None = None) -> dict:
         """
         通过 action=parse API 展开模板
         支持 variant 参数，可正确处理 zh-cn/zh-tw/zh-hk 语言变体
@@ -102,9 +155,21 @@ class TemplateExpander:
             "prop": "text",
             "variant": self.variant,
         }
+        if page_title:
+            params["title"] = page_title
         resp = self.session.post(self.api_url, data=params, timeout=30)
-        data = resp.json()
-        html = data["parse"]["text"]["*"]
+        try:
+            resp.raise_for_status()
+            data = resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise WikiAPIError(f"模板展开请求失败: {exc}") from exc
+
+        if data.get("error"):
+            raise WikiAPIError(f"模板展开 API 错误: {data['error']}")
+        try:
+            html = data["parse"]["text"]["*"]
+        except (KeyError, TypeError) as exc:
+            raise WikiAPIError(f"模板展开响应缺少 parse.text: {template_call}") from exc
 
         return self._parse_expanded_html(html, template_call)
 
@@ -127,22 +192,25 @@ class TemplateExpander:
             }
         """
         soup = BeautifulSoup(html, "html.parser")
-
         container = soup.find("div", class_="mw-content-ltr")
         if container is None:
             container = soup
 
-        elem = container.find(class_=lambda c: c and "mw-parser-output" not in c)
-
-        # 提取 history-json pre 数据（en wiki 元数据块）
+        # 提取 history-json 后立即移除，避免内部 JSON 混进抓取结果。
         infobox_json = None
         for pre in soup.find_all("pre", class_=lambda c: c and "history-json" in c):
             try:
                 import json
 
                 infobox_json = json.loads(pre.get_text(strip=True))
-            except json.JSONDecodeError as e:
-                _logger.debug("infobox_json decode failed: %s", e)
+            except json.JSONDecodeError as exc:
+                _logger.debug("infobox_json decode failed: %s", exc)
+            pre.decompose()
+        for tag in container.find_all(["style", "script"]):
+            tag.decompose()
+        # primary 只用于给通用渲染器提供语义样式名；解析/渲染必须保留整个
+        # parser output，不能只取第一个带 class 的后代（它可能只是 hatnote）。
+        primary = container.find(class_=lambda c: c and "mw-parser-output" not in c)
 
         # 从 template_call 提取语义名称
         template_name = None
@@ -152,133 +220,131 @@ class TemplateExpander:
                 name_part = name_part.split(":", 1)[1]
             template_name = name_part
 
-        if elem is None:
-            return {
-                "html": html,
-                "raw_html": html,
-                "class": None,
-                "text": soup.get_text(strip=True),
-                "format": "text",
-                "table": None,
-                "template_name": template_name,
-            }
+        main_class = None
+        if primary is not None:
+            classes = primary.get("class", [])
+            main_class = classes[0] if classes else None
 
-        classes = elem.get("class", [])
-        main_class = classes[0] if classes else None
-
-        fmt = self._detect_format(elem, infobox_json)
-
+        fmt = self._detect_format(container)
         result = {
-            "html": str(elem),
+            "html": str(container),
+            "raw_html": str(container),
             "class": main_class,
-            "text": elem.get_text(strip=True),
+            "text": container.get_text(separator=" ", strip=True),
             "format": fmt,
             "table": None,
             "template_name": template_name,
         }
 
-        # 对于 DropTable 等特殊模板，保留完整 HTML（含脚注 references）
-        # container 可能比 elem（tabber div）更外层，包含 droptable-references
-        if container and str(container) != str(elem):
-            result["raw_html"] = str(container)
-
         if fmt in ("infobox_table", "table", "mcui"):
-            result["table"] = self._parse_table(elem, fmt, infobox_json)
-
-        if fmt == "infobox_table":
-            for pre in soup.find_all("pre", class_=lambda c: c and "history-json" in c):
-                pre.decompose()
-
+            result["table"] = self._parse_table(container, fmt, infobox_json)
         return result
 
     def _detect_format(self, elem, infobox_json: dict | None = None) -> str:
         """检测HTML格式类型"""
-        if infobox_json is not None and elem.find(class_="infobox-rows"):
-            return "infobox_table"
         for detector in FORMAT_DETECTORS:
             fmt = detector(elem)
             if fmt:
                 return fmt
         return "text"
 
+    @staticmethod
+    def _span_value(cell, name: str) -> int:
+        try:
+            return max(1, int(str(cell.get(name, 1)).strip()))
+        except (TypeError, ValueError):
+            return 1
+
+    def _table_to_matrix(self, table, extractor: Callable) -> list[list[str]]:
+        """按 HTML table grid 规则展开 rowspan/colspan，返回等宽矩阵。"""
+        rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
+        cells_by_position: dict[tuple[int, int], str] = {}
+        for row_index, tr in enumerate(rows):
+            col_index = 0
+            for cell in tr.find_all(["th", "td"], recursive=False):
+                while (row_index, col_index) in cells_by_position:
+                    col_index += 1
+                text = extractor(cell)
+                colspan = self._span_value(cell, "colspan")
+                rowspan = self._span_value(cell, "rowspan")
+                for dr in range(rowspan):
+                    for dc in range(colspan):
+                        cells_by_position.setdefault(
+                            (row_index + dr, col_index + dc),
+                            text if dr == 0 and dc == 0 else "",
+                        )
+                col_index += colspan
+        if not cells_by_position:
+            return []
+        row_count = max(row for row, _ in cells_by_position) + 1
+        col_count = max(col for _, col in cells_by_position) + 1
+        return [
+            [cells_by_position.get((row, col), "") for col in range(col_count)]
+            for row in range(row_count)
+        ]
+
     def _parse_table(self, elem, fmt: str, infobox_json: dict | None = None) -> list[list[str]]:
         """解析HTML表格"""
-        rows = []
-
         if fmt == "infobox_table":
             infobox_rows = elem.find_all(class_="infobox-row")
             if infobox_rows:
-                for row in infobox_rows:
-                    label = row.find(class_="infobox-row-label")
-                    field = row.find(class_="infobox-row-field")
-                    label_text = label.get_text(strip=True) if label else ""
-                    field_text = field.get_text(strip=True) if field else ""
-                    rows.append([label_text, field_text])
-            else:
-                if infobox_json:
-                    from bs4 import BeautifulSoup as BS
+                return [
+                    [
+                        row.find(class_="infobox-row-label").get_text(strip=True)
+                        if row.find(class_="infobox-row-label")
+                        else "",
+                        row.find(class_="infobox-row-field").get_text(strip=True)
+                        if row.find(class_="infobox-row-field")
+                        else "",
+                    ]
+                    for row in infobox_rows
+                ]
 
-                    for entry in infobox_json.get("rows", []):
-                        field_html = entry.get("field", "")
-                        if field_html:
-                            field_text = BS(field_html, "html.parser").get_text(
-                                separator=" ", strip=True
-                            )
-                        else:
-                            field_text = entry.get("field_plain", "")
-                        label_text = entry.get("label", "")
-                        rows.append([label_text, field_text])
-                else:
-                    table = elem.find("table", class_=lambda c: c and "infobox-rows" in c)
-                    if table:
-                        for tr in table.find_all("tr"):
-                            ths = tr.find_all("th")
-                            tds = tr.find_all("td")
-                            if ths and tds:
-                                label_text = ths[0].get_text(strip=True)
-                                field_text = tds[0].get_text(strip=True)
-                                rows.append([label_text, field_text])
-        elif fmt == "mcui":
-            elem_classes = elem.get("class") or []
-            if "mcui" in elem_classes:
-                text = self._parse_mcui(elem)
-                rows.append([text])
-            else:
-                table = elem if elem.name == "table" else elem.find("table")
-                if table:
-                    for tr in table.find_all("tr"):
-                        cells = []
-                        for cell in tr.find_all(["th", "td"]):
-                            mcui = cell.find(class_="mcui")
-                            if mcui:
-                                cells.append(self._parse_mcui(mcui))
-                            else:
-                                cells.append(cell.get_text(separator=" ", strip=True))
-                        if cells:
-                            rows.append(cells)
-                else:
-                    for mcui in elem.find_all(class_="mcui"):
-                        text = self._parse_mcui(mcui)
-                        rows.append([text])
-        else:
-            table = elem if elem.name == "table" else elem.find("table")
+            # 当前 wiki 的 infobox-rows 是真正的 table；优先使用干净 HTML，
+            # history-json 只在没有可解析表格时降级。
+            table = (
+                elem
+                if elem.name == "table" and "infobox-rows" in (elem.get("class") or [])
+                else elem.find("table", class_=lambda c: c and "infobox-rows" in c)
+            )
             if table:
-                for tr in table.find_all("tr"):
-                    raw_ths = tr.find_all("th")
-                    raw_tds = tr.find_all("td")
-                    cells = []
-                    for cell in raw_ths + raw_tds:
-                        mcui = cell.find(class_="mcui")
-                        if mcui:
-                            text = self._parse_mcui(mcui)
-                        else:
-                            # 用换行符连接 <br/> 分隔的内容
-                            text = cell.get_text(separator="\n", strip=True)
-                        cells.append(text)
-                    if cells:
-                        rows.append(cells)
+                rows = self._table_to_matrix(
+                    table, lambda cell: cell.get_text(separator="\n", strip=True)
+                )
+                if rows:
+                    return rows
 
-        return rows
+            if infobox_json:
+                rows = []
+                for entry in infobox_json.get("rows", []):
+                    field_html = entry.get("field", "")
+                    field_text = _clean_history_text(
+                        field_html if field_html else entry.get("field_plain", "")
+                    )
+                    label_text = _clean_history_text(entry.get("label", ""))
+                    rows.append([label_text, field_text])
+                return rows
+            return []
+
+        if fmt == "mcui":
+            elem_classes = elem.get("class") or []
+            root_mcui = elem if "mcui" in elem_classes else elem.find(class_="mcui")
+            if root_mcui:
+                table = root_mcui.find("table")
+                if table:
+                    return self._table_to_matrix(table, lambda cell: self._extract_table_cell(cell))
+                return [[self._parse_mcui(root_mcui)]]
+
+        table = elem if elem.name == "table" else elem.find("table")
+        if table:
+            return self._table_to_matrix(table, self._extract_table_cell)
+        return []
+
+    def _extract_table_cell(self, cell) -> str:
+        mcui = cell.find(class_="mcui")
+        if mcui:
+            return self._parse_mcui(mcui)
+        return cell.get_text(separator="\n", strip=True)
 
     def _parse_mcui(self, mcui) -> str:
         """解析 mcui 结构，输出语义化文本"""
@@ -385,8 +451,9 @@ class TemplateExpander:
                 if not cls:
                     continue
                 if "searchaux" in cls:
-                    cells.append("_")
-                elif "invslot" in cls:
+                    # searchaux 是网格单元格之间的隐藏布局间隔，不是空格子。
+                    continue
+                if "invslot" in cls:
                     items = child.find_all(class_="invslot-item")
                     if items:
                         cell_text = "/".join(self._format_item(i) for i in items)

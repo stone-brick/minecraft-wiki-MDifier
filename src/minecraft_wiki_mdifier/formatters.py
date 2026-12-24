@@ -61,8 +61,8 @@ class MinecraftColorFormatter:
 
         # 把 &/ 替换为换行
         text = text.replace("&/", "\n")
-        # 双斜杠视为空格
-        text = re.sub(r"/+", " ", text)
+        # 连续斜杠视为空格；单斜杠可能是合法物品名/URL 的一部分。
+        text = re.sub(r"/{2,}", " ", text)
 
         # 把 &code 替换为 [code] 前缀
         text = re.sub(self.PATTERN, self._replace_code, text)
@@ -78,4 +78,4 @@ class MinecraftColorFormatter:
             return f"[{self.COLORS[code]}]"
         if code in self.FORMATS:
             return f"[{self.FORMATS[code]}]"
-        return ""
+        return match.group(0)

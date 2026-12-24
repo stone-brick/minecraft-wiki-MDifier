@@ -10,11 +10,13 @@ from minecraft_wiki_mdifier.pandoc_trimmer import (
     _render_history_table,
     _render_html_generic,
     _render_id_table,
+    _render_mcui,
     _render_navbox_items,
     _render_only,
     _render_table_grid,
     _render_template_table,
     _render_template_to_markdown,
+    _rewrite_wiki_urls,
     _strip_mediawiki_syntax,
     _wrap_template,
     wikitext_to_format,
@@ -31,6 +33,35 @@ class TestWrapTemplate:
     def test_wrap_without_name(self):
         result = _wrap_template(None, "content")
         assert result == "content"
+
+    def test_ragged_template_table_is_padded(self):
+        result = _render_template_table({"table": [["A", "B", "C"], ["x", "y"], ["z"]]}, "zh")
+        assert "| x | y |  |" in result
+        assert "| z |  |  |" in result
+
+    def test_mcui_is_a_readable_code_block(self):
+        result = _render_mcui(
+            {
+                "table": [["[铁锭|铁锭|铁锭 / 铁锭|铁锭|铁锭] -> 铁锭"]],
+                "template_name": "Crafting",
+            },
+            "zh",
+        )
+        assert ":::Crafting" in result
+        assert "```text\n[铁锭|铁锭|铁锭 / 铁锭|铁锭|铁锭] -> 铁锭\n```" in result
+        assert "\\|" not in result
+
+    def test_url_rewrite_skips_absolute_urls_and_preserves_ascii_encoding(self):
+        text = (
+            "[local](/w/File:Example%20Image%281%29.png) "
+            "[ext](https://example.com/images/foo.png) "
+            "[abs](https://zh.minecraft.wiki/w/铁锭)"
+        )
+        result = _rewrite_wiki_urls(text, "https://zh.minecraft.wiki")
+        assert "[local](https://zh.minecraft.wiki/w/File:Example%20Image%281%29.png)" in result
+        assert "[ext](https://example.com/images/foo.png)" in result
+        assert "[abs](https://zh.minecraft.wiki/w/铁锭)" in result
+        assert "https://example.comhttps" not in result
 
 
 class TestStripMediawikiSyntax:
@@ -276,7 +307,7 @@ class TestBuildColDefs:
         header_trs = [tr.find_all("th") for tr in soup.find_all("tr")]
         col_defs = _build_col_defs(header_trs)
         texts = [c["text"] for c in col_defs]
-        assert texts == ["A(A)", "B(Sub1)", "B(Sub2)"]
+        assert texts == ["A", "B(Sub1)", "B(Sub2)"]
 
     def test_multi_row_with_rowspan(self):
         """rowspan>1 只占 1 列"""
@@ -286,8 +317,14 @@ class TestBuildColDefs:
         soup = BeautifulSoup(html, "html.parser")
         header_trs = [tr.find_all("th") for tr in soup.find_all("tr")]
         col_defs = _build_col_defs(header_trs)
-        # rowspan>1 的格子只作为 1 列
-        assert len(col_defs) == 2
+        assert [item["text"] for item in col_defs] == ["A", "B(Sub)"]
+
+    def test_single_row_colspan_expands_all_grid_columns(self):
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup("<tr><th>A</th><th colspan='2'>BC</th></tr>", "html.parser")
+        header_trs = [tr.find_all("th") for tr in soup.find_all("tr")]
+        assert [item["text"] for item in _build_col_defs(header_trs)] == ["A", "BC", "BC"]
 
     def test_empty_sub_labels(self):
         """子行标签为空时只显示父标签"""
@@ -314,8 +351,12 @@ class TestPlaceRowCells:
         placed1, state1 = _place_row_cells(cells, col_defs, {})
         # 第 1 行：A 占 col0，B 占 col1
         assert placed1 == ["A", "B"]
-        # remaining 从 1 递减为 0（>=1递减），col_state 仍保留 key 直到下轮彻底清除
-        assert 0 in state1
+        assert state1[0] == ("A", 1)
+        placed2, state2 = _place_row_cells(
+            [{"text": "C", "colspan": 1, "rowspan": 1}], col_defs, state1
+        )
+        assert placed2 == ["", "C"]
+        assert state2 == {}
 
     def test_colspan_spans_multiple_columns(self):
         """colspan=2 占两列位置"""
@@ -338,6 +379,13 @@ class TestPlaceRowCells:
         placed, _ = _place_row_cells(cells, col_defs, col_state)
         # B 应跳过 col0，放在 col1
         assert placed[1] == "B"
+
+    def test_colspan_crosses_rowspan_and_uses_next_free_column(self):
+        col_defs = [{"text": "A"}, {"text": "B"}, {"text": "C"}]
+        placed, _ = _place_row_cells(
+            [{"text": "D", "colspan": 2, "rowspan": 1}], col_defs, {1: ("B", 1)}
+        )
+        assert placed == ["D", "", ""]
 
     def test_empty_row(self):
         """空行返回空列表，col_state 正确递减"""
@@ -391,7 +439,12 @@ class TestRenderTableGrid:
         result = _render_table_grid({"html": html}, "zh")
         # colspan=2 的格子展开为 2 列
         lines = result.strip().split("\n")
-        assert lines[0] == "| A(A) | BC(B) | BC(C) |"
+        assert lines[0] == "| A | BC(B) | BC(C) |"
+
+    def test_mixed_th_td_data_row_keeps_row_header(self):
+        html = "<table><tr><th>名称</th><th>值</th></tr><tr><th>行头</th><td>x</td></tr></table>"
+        result = _render_table_grid({"html": html}, "zh")
+        assert "| 行头 | x |" in result
 
     def test_complex_table_with_rowspan_and_colspan(self):
         """同时有 rowspan 和 colspan 的复杂表格"""
@@ -574,3 +627,67 @@ class TestWikitextToFormat:
             lang="zh",
         )
         assert "Unknown" in result
+
+
+class TestTemplateWrappingAndDiagnostics:
+    BLOCK = chr(96) * 3 + "{=mediawiki}\n{{Only|java|提示}}\n" + chr(96) * 3
+    INLINE = "`{{Only|java|提示}}`{=mediawiki}"
+    EXPANDED = {
+        "html": "<span>提示</span>",
+        "text": "提示",
+        "class": "only",
+        "format": "text",
+        "table": None,
+        "template_name": "Only",
+    }
+
+    def test_inline_template_is_not_wrapped_as_a_block(self, expander_mock, monkeypatch):
+        import pypandoc
+
+        expander_mock.expand.side_effect = lambda content, title=None: self.EXPANDED
+        monkeypatch.setattr(
+            pypandoc, "convert_text", lambda *a, **kw: f"before {self.INLINE} after"
+        )
+        result = wikitext_to_format("ignored", expander_mock, "Test", "markdown", "zh")
+        assert result == "before 提示 after"
+
+    def test_custom_block_markers_are_applied(self, expander_mock, monkeypatch):
+        import pypandoc
+
+        expander_mock.expand.side_effect = lambda content, title=None: self.EXPANDED
+        monkeypatch.setattr(pypandoc, "convert_text", lambda *a, **kw: self.BLOCK)
+        result = wikitext_to_format(
+            "ignored",
+            expander_mock,
+            "Test",
+            "markdown",
+            "zh",
+            marker_open="<details><summary>{name}</summary>\n",
+            marker_close="\n</details>\n",
+        )
+        assert "<details><summary>Only</summary>\n提示\n</details>" in result
+        assert ":::" not in result
+
+    def test_markers_can_be_disabled(self, expander_mock, monkeypatch):
+        import pypandoc
+
+        expander_mock.expand.side_effect = lambda content, title=None: self.EXPANDED
+        monkeypatch.setattr(pypandoc, "convert_text", lambda *a, **kw: self.BLOCK)
+        result = wikitext_to_format(
+            "ignored", expander_mock, "Test", "markdown", "zh", marker_open="", marker_close=""
+        )
+        assert "提示" in result
+        assert ":::Only" not in result
+
+    def test_failed_template_reports_name_and_keeps_placeholder(self, expander_mock, monkeypatch):
+        import pypandoc
+
+        block = chr(96) * 3 + "{=mediawiki}\n{{Missing|x}}\n" + chr(96) * 3
+        expander_mock.expand.side_effect = RuntimeError("boom")
+        monkeypatch.setattr(pypandoc, "convert_text", lambda *a, **kw: block)
+        seen = []
+        result = wikitext_to_format(
+            "ignored", expander_mock, "Test", "markdown", "zh", on_unresolved=seen.append
+        )
+        assert seen == ["Missing"]
+        assert "{{Missing|x}}" in result

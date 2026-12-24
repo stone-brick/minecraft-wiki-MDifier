@@ -1,0 +1,93 @@
+# 架构说明
+
+本文描述当前实现。安装、CLI、Python API 及面向用户的行为见 [README.md](../README.md)；模块路径均相对于 `src/minecraft_wiki_mdifier/`。
+
+## 转换链路
+
+```text
+标题或 URL
+  → lib：语言解析（显式语言 > URL 语言 > 配置默认值只用于纯标题）
+  → WikiFetcher.fetch()：action=parse 获取 wikitext（redirects=1），失败可降级 HTML
+  → WikiPage：页面标题、内容、来源
+  → MarkdownConverter.convert_wiki()
+  → pandoc_trimmer.wikitext_to_format()
+      → pypandoc：mediawiki → commonmark_x+raw_attribute
+      → 识别 {=mediawiki} 模板块（行内模板单独处理）
+      → TemplateExpander.expand(template_call, page_title)：只读 POST action=parse
+      → 渲染分发：模板名专用渲染器 > format 渲染器 > 通用转换
+  → Markdown
+```
+
+- `wikitext_to_format` 接受可选的 `marker_open`/`marker_close`（`{name}` 占位符）和 `on_unresolved` 回调；默认块级标记是 `:::{name}`，两参数均为空时禁用标记。标记设置通过线程安全的 contextvar 传给所有渲染器；行内模板永远不加块标记、返回纯内联文本。
+- `TemplateExpander._parse_expanded_html` 以完整 parser output 为解析/渲染根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
+- 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。
+- `mcui` 有专用 `_render_mcui`，把结构化网格文本放进 fenced `text` 代码块；`_parse_grid_input` 忽略隐藏的 `searchaux` 间隔，只计 `invslot`，不会再把 3 列变成 6 列。
+- URL 相对目标通过 `_rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
+- `_replace_mediawiki_blocks` 在单个模板展开/渲染异常或返回 `[[:Template:…]]` 时保留原始占位符，并通过回调把模板名记入当前 `MarkdownConverter._unresolved`；因此 `unresolved_templates`/`BatchConvertResult.unresolved` 可用于诊断，`failed` 只表示整页任务异常。
+
+## 入口与模块
+
+公共 Python API 和 CLI 都汇聚到 `lib.py`。
+
+| 文件 | 职责 |
+| --- | --- |
+| `cli.py` | Click CLI 入口 `mdifier`，包含 convert、batch、search、cache、config 子命令 |
+| `lib.py` | 公共 API：`convert`、`convert_detailed`、`convert_many`、`search`；数据类；语言/URL 解析 |
+| `converter.py` | `MarkdownConverter`：持有模板缓存引用、标记配置、取消标志与未展开模板集合；传给渲染层的回调在锁内记录未展开模板 |
+| `pandoc_trimmer.py` | Pandoc 预处理、块/内联模板替换、渲染器注册与分发、脚注/URL 清理 |
+| `template_expander.py` | 展开模板并把 HTML 解析为 `html/text/class/format/table/template_name`；支持页面上下文、span 网格和 single-flight 缓存 |
+| `wiki.py` | `LANG_CONFIG`、URL 解析、`WikiFetcher`；API 抓取、重定向解析、HTML 降级、opensearch 搜索（limit/timeout/异常包装） |
+| `cache.py` | 模板结果持久缓存：原时间戳 TTL、原子替换、合并写入、prune、统计 |
+| `config.py` | 按字段类型处理配置/环境变量、TOML 转义与原子保存 |
+| `exceptions.py` | 异常层级（含 ConfigError） |
+| `formatters.py` | `MinecraftColorFormatter`：Minecraft 颜色代码转换，保留单个 `/` 和未知 `&x` |
+| `_session.py` | HTTP Session 工厂：统一 UA、GET/POST 的只读重试和适配器 |
+| `_validators.py` | `validate_lang` 等输入验证 |
+
+旧版栈式 `parser.py` 及对应测试因无生产引用且不属于当前转换链，已从源码和测试中移除。
+
+## 模板缓存
+
+- 键为 URL-safe Base64 编码的 `lang:variant:page_title:template_call`。`expand` 会把页面标题传入 API 的 `title=`；缺标题时用空上下文。`convert_many` 的每页调用都传 `WikiPage.title`。
+- `TemplateExpander` 在同一缓存锁下查询缓存/登记 in-flight `Future`。同一键并发只有 owner 发请求，其他线程等待同一结果；失败也会通知等待者。`get_used_cache()` 返回本实例命中/新增过的条目。
+- `MarkdownConverter(template_cache=..., use_persistent_cache=None)`：注入字典时默认只做内存共享、不写盘；未注入默认 `load_cache()`。显式 `use_persistent_cache=True/False` 可覆盖。`flush_cache()` 仅在启用持久化时写盘。
+- `convert()` 未传 `template_cache` 时使用模块级 `get_or_load_persistent_cache()` 并在末尾 flush；传入字典时不写盘。`convert_many()` 未传时使用同一单例并在整批末尾 save 一次；传入字典时不写盘。
+- `convert_detailed()` 使用持久缓存读取但 `use_persistent_cache=False`，只返回本页 `get_used_cache()`；不主动 flush。返回值的键仍是不透明缓存键，值是内部展开字典，不是按 `trade` 等语义名整理的数据契约。
+- 磁盘默认 `~/.cache/mdifier/templates.json`，目录可在导入 `cache` 前用 `MDIFFER_CACHE_DIR` 覆盖。`ts` 只存在磁盘原始条目中，`load_cache` 不把它返回给调用方。缓存时间从条目首次抓取起算，重写不清除旧条目时间；缺失/非法 ts 在 load、info、prune 一律视为过期。`save_cache` 合并磁盘上的新鲜条目，并通过同目录临时文件 + `os.replace` 原子替换；并发进程最后写入仍可能覆盖期间新增项，当前只保证不会读到半截文件。
+
+## 批量与并发
+
+1. 归一化输入：**显式 `lang` 优先于 URL 语言**；未显式传 `lang` 时 URL 使用链接语言，普通标题使用 `lib._config` 的配置默认值。三个单页入口使用相同的解析规则。
+2. 空输入在分组前返回空结果，不触碰缓存。
+3. 按语言分组，每组新建 `WikiFetcher`；`fetch_many` 并发数来自 `max_workers` 或配置 `workers`（默认 4）。它保持输入位置，失败位置放原始异常对象。
+4. 每组共享一个 converter（可用 `converter_factory(lang, variant, cache)` 注入），用 `ThreadPoolExecutor(max_workers=2)` 并发转换；`_convert_one` 重抛原始抓页异常，批量 failed 记录原始类型/消息 `(title, "异常类型: 消息")`。`results` 只含成功项，保持相对顺序；失败项在 `failed`。
+5. 汇总 `unresolved_templates` 到只读结果；默认持久缓存整批只 save 一次。
+
+`MarkdownConverter.cancel()` 设置协作式取消标志，主循环发现后取消尚未开始的转换任务；已运行任务不强制中断。`max_workers` 只控制抓页，模板展开在转换线程内同步执行，没有独立并发池；`MarkdownConverter` 不再保有无作用的 `max_workers` 参数。
+
+## 配置与语言
+
+- 配置优先级从低到高：代码默认值、`CONFIG_PATH` 文件、`MDIFFER_*` 环境变量、显式参数。`CONFIG_PATH` 为 `$XDG_CONFIG_HOME/mdifier/config.toml`，未设置时才是 `~/.config/mdifier/config.toml`；与缓存一样在导入时定路径。
+- `CONFIG_KEYS` 声明字段类型并实际用于转换：`lang/variant/output_dir/marker_format` 保持字符串（`"2026"` 不会变 int），`workers` 为整数，`no_markers` 为布尔。非法值/损坏 TOML/读取失败抛 `ConfigError`，CLI 映射为退出 78。
+- 配置写入用 JSON 基本字符串转义 TOML 字符串，并通过临时文件原子替换；支持反斜杠、引号、换行。
+- `lib.py` 在导入时缓存一次配置；运行期间修改文件或环境变量不会热更新已加载模块。`load_config_with_sources` 可一次取得值与来源。
+- `wiki.LANG_CONFIG` 定义 `zh`（zh.minecraft.wiki，默认 variant `zh-cn`）、`en`（minecraft.wiki，`en`）、`ja`（ja.minecraft.wiki，`ja`）。`parse_url` 支持 `/w/`、`/wiki/` 及历史根路径，忽略 query/fragment，拒绝非页面端点；HTML 降级使用 `/w/` 且对路径编码。
+- CLI `batch --marker-format` 推荐 `open||close`，兼容简单 `open/close`；`--no-markers` 和配置 `marker_format`/`no_markers` 实际传入 converter。批量的显式 CLI 标记选项优先于配置。
+- CLI 退出码：Click 用法错为 2；进入命令后的输入错 64、数据/部分失败 65、软件错 70、I/O/缓存写错 74、网络临时失败 75、权限错 77、配置错 78。`batch` 输出目录创建或写文件失败计入失败并以非零退出，不再报告成功。
+
+## 异常层级
+
+```text
+MdifierError
+├── InvalidInputError (ValueError)
+├── ConfigError (ValueError)
+├── FetchError (requests.RequestException)
+│   ├── NetworkError
+│   ├── WikiAPIError（含模板展开 HTTP/API/响应结构错误）
+│   └── PageNotFoundError（HTTP 404，不在 HTML 降级阶段被改写成 NetworkError）
+└── CacheError (OSError)
+```
+
+`NetworkError` 不降级 HTML；API 缺页或异常可降级，HTML 404 保持 `PageNotFoundError`，最终缺页为退出 65。异常类均可从包根导入。
+
+API 详情、参数及语言变体支持范围见 [MediaWiki API 参考](mediawiki-api.md)。

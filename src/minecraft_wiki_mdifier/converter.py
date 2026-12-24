@@ -4,20 +4,14 @@ Markdown 转换器
 Wikitext → pypandoc 预处理 → 模板展开 → 渲染
 """
 
-import base64
-import logging
 import threading
 
 from minecraft_wiki_mdifier import pandoc_trimmer
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 from minecraft_wiki_mdifier.wiki import WikiPage
 
-_logger = logging.getLogger(__name__)
-
-
-def _encode_cache_value(v: str) -> str:
-    """URL-safe base64 编码，避免分隔符冲突（"|" 和 "=" 不会出现在编码结果中）。"""
-    return base64.urlsafe_b64encode(v.encode("utf-8")).decode("ascii")
+DEFAULT_MARKER_OPEN = ":::{name}\n"
+DEFAULT_MARKER_CLOSE = "\n:::\n"
 
 
 class MarkdownConverter:
@@ -27,13 +21,16 @@ class MarkdownConverter:
         self,
         lang: str = "zh",
         variant: str | None = None,
-        max_workers: int = 10,
         template_cache: dict | None = None,
-        use_persistent_cache: bool = True,
+        use_persistent_cache: bool | None = None,
     ):
         self.lang = lang
         self.variant = variant
-        self.max_workers = max_workers
+        self.template_marker_open = DEFAULT_MARKER_OPEN
+        self.template_marker_close = DEFAULT_MARKER_CLOSE
+        if use_persistent_cache is None:
+            # 调用方注入字典时默认只做内存共享，不覆盖磁盘缓存。
+            use_persistent_cache = template_cache is None
         self._use_persistent_cache = use_persistent_cache
         # 跨页共享的模板缓存（外部注入实现多批次共享）
         if template_cache is not None:
@@ -65,7 +62,12 @@ class MarkdownConverter:
 
     @property
     def unresolved_templates(self) -> frozenset[str]:
-        return frozenset(self._unresolved)
+        with self._unresolved_lock:
+            return frozenset(self._unresolved)
+
+    def _record_unresolved(self, name: str) -> None:
+        with self._unresolved_lock:
+            self._unresolved.add(name)
 
     def is_cancelled(self) -> bool:
         with self._cancel_lock:
@@ -84,5 +86,12 @@ class MarkdownConverter:
 
     def _convert_wikitext(self, wikitext: str, title: str) -> str:
         return pandoc_trimmer.wikitext_to_format(
-            wikitext, self.expander, title, "commonmark_x", self.lang
+            wikitext,
+            self.expander,
+            title,
+            "commonmark_x",
+            self.lang,
+            marker_open=self.template_marker_open,
+            marker_close=self.template_marker_close,
+            on_unresolved=self._record_unresolved,
         )

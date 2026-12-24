@@ -7,10 +7,10 @@ Wiki页面获取模块
 """
 
 import logging
-import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from urllib.parse import quote, unquote, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -48,14 +48,12 @@ LANG_CONFIG: dict[str, dict[str, str | bool]] = {
     },
 }
 
-# URL 解析模式：(正则, 匹配的语言)
-# 注意：MediaWiki 默认 URL 是 /wiki/{title}，但用户可能省略 /wiki/
-URL_PATTERNS: list[tuple[str, str]] = [
-    (r"https?://zh\.minecraft\.wiki/(?:wiki/)?(?P<title>.+)", "zh"),
-    (r"https?://ja\.minecraft\.wiki/(?:wiki/)?(?P<title>.+)", "ja"),
-    (r"https?://minecraft\.wiki/(?:wiki/)?(?P<title>.+)", "en"),
-    (r"https?://en\.minecraft\.wiki/(?:wiki/)?(?P<title>.+)", "en"),
-]
+SITE_LANGS = {
+    "zh.minecraft.wiki": "zh",
+    "ja.minecraft.wiki": "ja",
+    "minecraft.wiki": "en",
+    "en.minecraft.wiki": "en",
+}
 
 
 @dataclass
@@ -77,7 +75,7 @@ class WikiFetcher:
         self.base_url = LANG_CONFIG[lang]["base"]
         self.session = create_session()
 
-    def search(self, query: str) -> list[dict]:
+    def search(self, query: str, limit: int = 10) -> list[dict]:
         """
         搜索Wiki页面
 
@@ -90,13 +88,18 @@ class WikiFetcher:
         params = {
             "action": "opensearch",
             "search": query,
-            "limit": "10",
+            "limit": str(max(1, min(limit, 50))),
             "namespace": "0",
             "format": "json",
         }
-        response = self.session.get(self.api_url, params=params)
-        response.raise_for_status()
-        data = response.json()
+        try:
+            response = self.session.get(self.api_url, params=params, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+        except requests.RequestException as exc:
+            raise NetworkError(f"搜索失败: {exc}") from exc
+        except ValueError as exc:
+            raise WikiAPIError(f"搜索返回非 JSON 数据: {exc}") from exc
 
         # 返回格式: [query, [titles], [descriptions], [urls]]
         if len(data) >= 4:
@@ -129,6 +132,7 @@ class WikiFetcher:
             "page": title,
             "format": "json",
             "prop": "wikitext",
+            "redirects": "1",
         }
         try:
             response = self.session.get(self.api_url, params=params, timeout=10)
@@ -170,8 +174,8 @@ class WikiFetcher:
             WikiAPIError: HTML 解析失败
         """
         # 将标题转换为URL路径
-        url_title = title.replace(" ", "_")
-        url = f"{self.base_url}/{url_title}"
+        url_title = quote(title.replace(" ", "_"), safe="/:")
+        url = f"{self.base_url}/w/{url_title}"
 
         try:
             response = self.session.get(url, timeout=10)
@@ -248,6 +252,9 @@ class WikiFetcher:
             raise
         except WikiAPIError as e:
             raise WikiAPIError(f"API 和 HTML 都异常: {title}: {e}") from e
+        except PageNotFoundError:
+            # requests.RequestException 是 FetchError 的基类；必须先保留缺页分类。
+            raise
         except requests.RequestException as e:
             raise NetworkError(f"网络请求失败: {e}") from e
 
@@ -258,20 +265,20 @@ class WikiFetcher:
         self,
         titles: list[str],
         max_workers: int = 4,
-        on_progress: Callable[[str, WikiPage | None], None] | None = None,
-    ) -> list[WikiPage | None]:
+        on_progress: Callable[[str, WikiPage | Exception | None], None] | None = None,
+    ) -> list[WikiPage | Exception | None]:
         """
-        并发获取多个页面；保持输入顺序；失败位置为 None
+        并发获取多个页面；保持输入顺序；失败位置保留原始异常对象
 
         Args:
             titles: 页面标题列表
             max_workers: 并发抓取数
-            on_progress: 进度回调 (title, page_or_none)
+            on_progress: 进度回调 (title, page_or_exception)
 
         Returns:
-            与输入等长的列表，失败位置为 None
+            与输入等长的列表，失败位置为原始异常对象
         """
-        results: list[WikiPage | None] = [None] * len(titles)
+        results: list[WikiPage | Exception | None] = [None] * len(titles)
         with ThreadPoolExecutor(max_workers=max_workers) as ex:
             future_to_idx = {ex.submit(self.fetch, t): i for i, t in enumerate(titles)}
             for future in as_completed(future_to_idx):
@@ -280,7 +287,7 @@ class WikiFetcher:
                     results[i] = future.result()
                 except Exception as e:
                     _logger.debug("fetch_many: page %s failed with %s", titles[i], e)
-                    results[i] = None
+                    results[i] = e
                 if on_progress:
                     on_progress(titles[i], results[i])
         return results
@@ -299,12 +306,25 @@ def parse_url(url: str) -> tuple[str, str]:
     Raises:
         InvalidInputError: URL 不被识别
     """
-    for pattern, lang in URL_PATTERNS:
-        match = re.match(pattern, url)
-        if match:
-            title = match.group("title")
-            # URL解码
-            title = requests.utils.unquote(title)
-            return lang, title
-
-    raise InvalidInputError(f"Unrecognized URL: {url}")
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise InvalidInputError(f"Unrecognized URL: {url}") from exc
+    if parts.scheme not in ("http", "https"):
+        raise InvalidInputError(f"Unrecognized URL: {url}")
+    lang = SITE_LANGS.get((parts.hostname or "").lower().rstrip("."))
+    if lang is None:
+        raise InvalidInputError(f"Unrecognized URL: {url}")
+    path = unquote(parts.path)
+    for prefix in ("/w/", "/wiki/"):
+        if path.startswith(prefix):
+            title = path[len(prefix) :]
+            break
+    else:
+        # 兼容历史文档中的根路径格式；API 等非页面端点不作为标题。
+        if not path.startswith("/") or path in ("", "/") or path.lower().endswith(".php"):
+            raise InvalidInputError(f"Unrecognized URL: {url}")
+        title = path.lstrip("/")
+    if not title.strip():
+        raise InvalidInputError(f"Unrecognized URL: {url}")
+    return lang, title

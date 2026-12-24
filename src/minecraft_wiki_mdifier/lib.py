@@ -32,20 +32,16 @@ class ConvertResult:
 
 def _resolve_and_fetch(title_or_url: str, lang: str | None) -> tuple[WikiPage, str]:
     """共享的 lang 验证 + URL 解析 + fetch。返回 (page, resolved_lang)。"""
-    validate_lang(lang)
     if title_or_url.startswith("http"):
         parsed_lang, title = parse_url(title_or_url)
-        if lang is None:
-            lang = parsed_lang
+        resolved_lang = lang if lang is not None else parsed_lang
     else:
         title = title_or_url
-        if lang is None:
-            lang = "zh"
-    fetcher = WikiFetcher(lang=lang)
+        resolved_lang = lang if lang is not None else _config.get("lang", "zh")
+    validate_lang(resolved_lang)
+    fetcher = WikiFetcher(lang=resolved_lang)
     page = fetcher.fetch(title)
-    if page is None:
-        raise InvalidInputError(f"无法获取页面: {title}")
-    return page, lang
+    return page, resolved_lang
 
 
 def convert(
@@ -61,9 +57,9 @@ def convert(
 
     Args:
         title_or_url: 页面标题或完整URL
-        lang: 语言，'zh'或'en'，None则使用配置文件默认值
-        template_cache: 跨调用共享的模板缓存（None 则新建空 dict）
-            不会自动持久化到磁盘（用 convert_many 才有）
+        lang: 语言，'zh'或'en'，None 时 URL 使用链接语言、标题使用配置默认值
+        template_cache: 跨调用共享的内存缓存；注入时默认不写盘，
+            None 则使用跨进程持久缓存
         variant: 语言变体（None 则使用配置文件默认值）
 
     Returns:
@@ -79,14 +75,19 @@ def convert(
         >>> convert("钻石", template_cache=shared)
         >>> convert("铁锭", template_cache=shared)  # 共享
     """
-    resolved_lang = lang if lang is not None else _config.get("lang", "zh")
     resolved_variant = variant if variant is not None else _config.get("variant")
-    page, _ = _resolve_and_fetch(title_or_url, resolved_lang)
+    page, resolved_lang = _resolve_and_fetch(title_or_url, lang)
+    use_persistent = template_cache is None
+    cache = get_or_load_persistent_cache() if use_persistent else template_cache
     converter = MarkdownConverter(
-        lang=resolved_lang, variant=resolved_variant, template_cache=template_cache
+        lang=resolved_lang,
+        variant=resolved_variant,
+        template_cache=cache,
+        use_persistent_cache=use_persistent,
     )
     result = converter.convert_wiki(page)
-    converter.flush_cache()
+    if use_persistent:
+        converter.flush_cache()
     return result
 
 
@@ -100,7 +101,7 @@ def convert_detailed(
 
     Args:
         title_or_url: 页面标题或完整URL
-        lang: 语言，'zh'或'en'，None则使用配置文件默认值
+        lang: 语言，'zh'或'en'，None 时 URL 使用链接语言、标题使用配置默认值
         variant: 语言变体（None 则使用配置文件默认值）
 
     Returns:
@@ -113,16 +114,20 @@ def convert_detailed(
         >>> print(result.markdown)
         >>> print(result.templates)
     """
-    resolved_lang = lang if lang is not None else _config.get("lang", "zh")
     resolved_variant = variant if variant is not None else _config.get("variant")
-    page, _ = _resolve_and_fetch(title_or_url, resolved_lang)
-    converter = MarkdownConverter(lang=resolved_lang, variant=resolved_variant)
+    page, resolved_lang = _resolve_and_fetch(title_or_url, lang)
+    converter = MarkdownConverter(
+        lang=resolved_lang,
+        variant=resolved_variant,
+        template_cache=get_or_load_persistent_cache(),
+        use_persistent_cache=False,
+    )
     markdown = converter.convert_wiki(page)
     return ConvertResult(
         title=page.title,
         markdown=markdown,
         source=page.source,
-        templates=converter._template_cache.copy(),
+        templates=converter.expander.get_used_cache(),
     )
 
 
@@ -130,13 +135,17 @@ def convert_detailed(
 class BatchConvertResult:
     """批量转换结果"""
 
-    results: list[ConvertResult]  # 顺序与输入一致（失败的项为 None）
+    results: list[ConvertResult]  # 仅成功项，保持输入中的相对顺序
     failed: list[tuple[str, str]]  # (title, error_message)
     unresolved: list[str] = field(default_factory=list)  # 未展开的模板名（驼峰缺失）
 
 
-def _convert_one(converter: MarkdownConverter, page: WikiPage | None, title: str) -> ConvertResult:
+def _convert_one(
+    converter: MarkdownConverter, page: WikiPage | Exception | None, title: str
+) -> ConvertResult:
     """单页转换辅助函数（供 ThreadPoolExecutor 调用）"""
+    if isinstance(page, BaseException):
+        raise page
     if page is None:
         raise InvalidInputError(f"无法获取页面: {title}")
     return ConvertResult(
@@ -161,11 +170,11 @@ def convert_many(
 
     Args:
         items: 标题或 URL 列表（可混合）
-        lang: 默认语言，None 则使用配置文件默认值
+        lang: 默认语言；None 时 URL 使用链接语言、普通标题使用配置文件默认值
         variant: 语言变体，None 则使用配置文件默认值
         max_workers: 跨页并发抓取数，None 则使用配置文件默认值
         on_progress: 进度回调 (done, total, title)
-        template_cache: 跨批次共享的模板缓存（None 则内部新建）
+        template_cache: 跨批次共享的内存缓存（None 则使用持久缓存）
         converter_factory: 自定义 converter 工厂 (lang, variant, cache) -> MarkdownConverter
             用于获得 converter 引用（如想从外部调用 cancel()）
 
@@ -189,14 +198,16 @@ def convert_many(
     resolved_variant = variant if variant is not None else _config.get("variant")
     resolved_workers = max_workers if max_workers is not None else _config.get("workers", 4)
     validate_lang(resolved_lang)
+    if not items:
+        return BatchConvertResult(results=[], failed=[], unresolved=[])
 
     # 1. 归一化输入：URL → (lang, title)
     parsed: list[tuple[str, str]] = []
     for item in items:
         if item.startswith("http"):
             parsed_lang, title = parse_url(item)
-            # 始终使用 URL 中解析出的语言（URL 语言优先于 --lang 参数）
-            parsed.append((parsed_lang, title))
+            # 显式语言优先；未显式传 lang 时由 URL 决定站点。
+            parsed.append((lang if lang is not None else parsed_lang, title))
         else:
             parsed.append((resolved_lang, item))
 
@@ -209,7 +220,12 @@ def convert_many(
     def default_factory(
         item_lang: str, item_variant: str | None, cache: dict | None
     ) -> MarkdownConverter:
-        return MarkdownConverter(lang=item_lang, variant=item_variant, template_cache=cache)
+        return MarkdownConverter(
+            lang=item_lang,
+            variant=item_variant,
+            template_cache=cache,
+            use_persistent_cache=False,
+        )
 
     factory = converter_factory or default_factory
 
@@ -250,11 +266,10 @@ def convert_many(
                 done = next(done_counter)
                 if on_progress:
                     on_progress(done, len(items), t)
-        # 收集 unresolved（保持插入序，首现优先）
-        with converter._unresolved_lock:
-            for tmpl in converter._unresolved:
-                if tmpl not in all_unresolved:
-                    all_unresolved[tmpl] = 0
+        # 收集 unresolved（property 自己加锁，保持插入序/首现优先）
+        for tmpl in converter.unresolved_templates:
+            if tmpl not in all_unresolved:
+                all_unresolved[tmpl] = 0
 
     # 批量结束只 flush 一次（用户没传 cache 时）
     if template_cache is None:
@@ -267,13 +282,14 @@ def convert_many(
     )
 
 
-def search(query: str, lang: str | None = None) -> list[dict]:
+def search(query: str, lang: str | None = None, limit: int = 10) -> list[dict]:
     """
     搜索Minecraft Wiki页面
 
     Args:
         query: 搜索关键词
         lang: 语言，None 则使用配置文件默认值
+        limit: 返回结果上限（1–50）
 
     Returns:
         搜索结果列表，每项包含title、description、url
@@ -286,7 +302,7 @@ def search(query: str, lang: str | None = None) -> list[dict]:
     """
     resolved_lang = lang if lang is not None else _config.get("lang", "zh")
     fetcher = WikiFetcher(lang=resolved_lang)
-    return fetcher.search(query)
+    return fetcher.search(query, limit=limit)
 
 
 __all__ = [

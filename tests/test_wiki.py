@@ -46,6 +46,26 @@ class TestParseUrl:
         with pytest.raises(InvalidInputError):
             parse_url("https://example.com/SomePage")
 
+    def test_parse_short_w_url(self):
+        assert parse_url("https://zh.minecraft.wiki/w/铁锭") == ("zh", "铁锭")
+        assert parse_url("https://minecraft.wiki/w/Iron_Ingot?action=raw#History") == (
+            "en",
+            "Iron_Ingot",
+        )
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://minecraft.wiki/api.php?action=parse",
+            "https://example.com/w/Iron_Ingot",
+            "ftp://minecraft.wiki/wiki/Iron_Ingot",
+            "https://minecraft.wiki/w/",
+        ],
+    )
+    def test_parse_url_rejects_non_page_urls(self, url):
+        with pytest.raises(InvalidInputError):
+            parse_url(url)
+
 
 class TestWikiFetcherInit:
     """WikiFetcher.__init__ 测试"""
@@ -112,7 +132,7 @@ class TestFetchViaApi:
     def test_api_500(self, MockSession):
         """API 500 → 抛出 WikiAPIError"""
         mock_instance = MockSession.return_value
-        mock_instance.get.return_value.raise_status.side_effect = Exception("500 Server Error")
+        mock_instance.get.return_value.status_code = 500
 
         fetcher = WikiFetcher("zh")
         with pytest.raises(WikiAPIError):
@@ -245,6 +265,17 @@ class TestFetchFallback:
         with pytest.raises(WikiAPIError):
             fetcher.fetch("测试页面")
 
+    @patch("minecraft_wiki_mdifier.wiki.requests.Session")
+    def test_html_404_remains_page_not_found(self, MockSession):
+        def get_side_effect(url, **kwargs):
+            response = MagicMock()
+            response.status_code = 404
+            return response
+
+        MockSession.return_value.get.side_effect = get_side_effect
+        with pytest.raises(PageNotFoundError):
+            WikiFetcher("zh").fetch("不存在的页面")
+
 
 class TestFetchMany:
     """fetch_many() 测试"""
@@ -269,7 +300,7 @@ class TestFetchMany:
     def test_fetch_many_partial_failure(self, mock_fetch):
         """部分失败返回 None 不抛异常"""
 
-        # fetch 方法 raise 的异常会被 fetch_many 捕获并转为 None
+        # fetch 方法 raise 的异常会被 fetch_many 保存在原位置
         def fetch_simu(title: str):
             if title == "B":
                 raise PageNotFoundError("B not found")
@@ -281,5 +312,12 @@ class TestFetchMany:
         pages = fetcher.fetch_many(["A", "B", "C"])
 
         assert pages[0].title == "A"
-        assert pages[1] is None
+        assert isinstance(pages[1], PageNotFoundError)
         assert pages[2].title == "C"
+
+
+def test_session_retry_allows_read_only_post():
+    from minecraft_wiki_mdifier._session import create_session
+
+    retry = create_session().get_adapter("https://minecraft.wiki").max_retries
+    assert "POST" in retry.allowed_methods

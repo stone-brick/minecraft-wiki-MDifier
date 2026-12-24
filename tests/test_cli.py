@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 from click.testing import CliRunner
 
 from minecraft_wiki_mdifier.cli import main
+from minecraft_wiki_mdifier.exceptions import ConfigError
 
 
 class TestConvertDetail:
@@ -96,9 +97,8 @@ class TestSearchCommand:
             runner = CliRunner()
             result = runner.invoke(main, ["search", "test", "-n", "2"])
             assert result.exit_code == 0
-            # 验证只显示 2 个结果
-            mock_search.return_value = [{"title": "A"}, {"title": "B"}, {"title": "C"}]
-            # search 函数本身返回全部，由调用方切片
+            assert mock_search.call_args.kwargs["limit"] == 2
+            assert "3. C" not in result.output
 
 
 class TestBatchCommand:
@@ -224,3 +224,72 @@ class TestCLIErrorHandling:
         runner = CliRunner()
         result = runner.invoke(main, ["batch", "-i", "nonexistent_file.txt"])
         assert result.exit_code != 0
+
+
+def _batch_result():
+    result = MagicMock()
+    result.results = [SimpleNamespace(title="Diamond", markdown="# Diamond")]
+    result.failed = []
+    result.unresolved = []
+    return result
+
+
+class TestFixedCLIBehavior:
+    def test_convert_passes_raw_lang_so_lib_can_read_url(self):
+        with patch("minecraft_wiki_mdifier.cli.convert") as mock_convert:
+            mock_convert.return_value = "# ok"
+            result = CliRunner().invoke(main, ["convert", "https://minecraft.wiki/wiki/Iron_Ingot"])
+            assert result.exit_code == 0
+            assert mock_convert.call_args.kwargs["lang"] is None
+
+    def test_batch_no_markers_reaches_converter(self):
+        with patch("minecraft_wiki_mdifier.cli.convert_many") as mock_batch:
+            mock_batch.return_value = _batch_result()
+            result = CliRunner().invoke(main, ["batch", "-t", "Diamond", "--no-markers"])
+            assert result.exit_code == 0
+            factory = mock_batch.call_args.kwargs["converter_factory"]
+            converter = factory("en", None, {})
+            assert converter.template_marker_open == ""
+            assert converter.template_marker_close == ""
+
+    def test_batch_marker_format_and_config_reach_converter(self):
+        cfg = {
+            "lang": "zh",
+            "variant": None,
+            "workers": 4,
+            "output_dir": None,
+            "marker_format": "<x>{name}</x>||</x>",
+            "no_markers": False,
+        }
+        with (
+            patch("minecraft_wiki_mdifier.cli.load_config_with_sources", return_value=(cfg, {})),
+            patch("minecraft_wiki_mdifier.cli.convert_many") as mock_batch,
+        ):
+            mock_batch.return_value = _batch_result()
+            result = CliRunner().invoke(main, ["batch", "-t", "Diamond"])
+            assert result.exit_code == 0
+            converter = mock_batch.call_args.kwargs["converter_factory"]("zh", None, {})
+            assert converter.template_marker_open == "<x>{name}</x>"
+            assert converter.template_marker_close == "</x>"
+
+    def test_batch_directory_write_failure_is_not_success(self, tmp_path):
+        with (
+            patch("minecraft_wiki_mdifier.cli.convert_many", return_value=_batch_result()),
+            patch(
+                "minecraft_wiki_mdifier.cli._emit_results",
+                return_value=[PermissionError("denied")],
+            ),
+        ):
+            result = CliRunner().invoke(main, ["batch", "-t", "Diamond", "-o", str(tmp_path)])
+        assert result.exit_code == 77
+        assert "0 成功" in result.output
+        assert "1 失败" in result.output
+
+    def test_config_error_exits_78(self):
+        with patch(
+            "minecraft_wiki_mdifier.cli.load_config_with_sources",
+            side_effect=ConfigError("bad toml"),
+        ):
+            result = CliRunner().invoke(main, ["config", "list"])
+        assert result.exit_code == 78
+        assert "bad toml" in result.output

@@ -19,7 +19,7 @@ def create_session() -> requests.Session:
 
     配置项：
     - User-Agent 头
-    - 重试机制：3 次重试，指数退避（0.5s/1s/2s），对 429/500/502/503/504 生效
+    - 重试机制：最多 3 次指数退避，对 GET/POST 等只读请求的 429/500/502/503/504 生效
 
     Returns:
         配置好的 requests.Session 实例
@@ -30,6 +30,8 @@ def create_session() -> requests.Session:
         total=3,
         backoff_factor=0.5,
         status_forcelist={429, 500, 502, 503, 504},
+        # urllib3 默认不重试 POST；action=parse 是只读 POST，需要显式允许。
+        allowed_methods=frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE", "TRACE", "POST"}),
         raise_on_status=False,
     )
     session.mount("https://", HTTPAdapter(max_retries=retry))

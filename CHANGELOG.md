@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- URL `/w/`、query/fragment 与中文/英文/日文入口的语言优先级；CLI 不再用默认 `zh` 覆盖链接语言或配置。
+- 模板展开传递页面标题并按语言/variant/标题/模板调用隔离缓存；同 key 并发只请求一次。
+- 保留完整模板 HTML（hatnote 不再遮挡成就表）；支持新版 `.infobox-rows`、跨行列矩阵和清理 history-json 标签。
+- 合成网格忽略隐藏 `searchaux` 间隔；`mcui` 使用专用代码块渲染；行内模板不加块标记。
+- 修复表格补齐、表头 span、rowspan/colspan 数据放置、混合 `th/td` 行标题、脚注精确匹配和绝对 URL 被重写。
+- 缓存保留原始时间戳、区分过期规则、原子替换并合并写入；注入 `template_cache` 不再覆盖磁盘缓存。
+- 模板失败会实际填充 `unresolved_templates` / `unresolved`；批量保留原始抓页异常；修复空批量。
+- 配置按字段类型解析、TOML 转义 Windows 路径、配置错误映射退出 78；CLI 写盘失败不再报告成功。
+- `--no-markers`、`--marker-format`（推荐 `open||close`）及对应配置实际生效；修复超时/API 错误传递和 HTML 404 分类。
+
+### Removed
+
+- 删除未使用的遗留 `parser.py` 及测试、重复缓存编码器和不可达渲染代码。
+- 移除未经验证、混淆变量的旧性能数据；基准只使用临时缓存并隔离并发/缓存变量。
+
 ## [0.1.3] - 2026-06-18
 
 ### Fixed

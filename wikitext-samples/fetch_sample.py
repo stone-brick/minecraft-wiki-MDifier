@@ -11,13 +11,14 @@
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
 # 添加 src 目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from minecraft_wiki_mdifier.wiki import WikiFetcher
+from minecraft_wiki_mdifier.wiki import LANG_CONFIG, WikiFetcher
 
 
 def fetch_and_save(title: str, lang: str = "zh") -> Path:
@@ -30,7 +31,7 @@ def fetch_and_save(title: str, lang: str = "zh") -> Path:
     samples_dir.mkdir(exist_ok=True)
 
     # 生成文件名：lang_title.txt
-    safe_title = title.replace("/", "_").replace("\\", "_")
+    safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).rstrip(" .") or "untitled"
     filename = f"{lang}_{safe_title}.txt"
     output_path = samples_dir / filename
 
@@ -43,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description="获取 Wiki 页面 wikitext 样本")
     parser.add_argument("title", help="页面标题")
     parser.add_argument(
-        "-l", "--lang", default="zh", choices=["zh", "en", "ja"], help="语言 (默认: zh)"
+        "-l", "--lang", default="zh", choices=list(LANG_CONFIG), help="语言 (默认: zh)"
     )
     args = parser.parse_args()
 

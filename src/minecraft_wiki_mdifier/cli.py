@@ -17,12 +17,17 @@ import click
 from minecraft_wiki_mdifier.config import (
     CONFIG_KEYS,
     CONFIG_PATH,
-    get_config_source,
-    load_config,
+    load_config_with_sources,
     save_config,
 )
 from minecraft_wiki_mdifier.converter import MarkdownConverter
-from minecraft_wiki_mdifier.exceptions import FetchError, InvalidInputError, PageNotFoundError
+from minecraft_wiki_mdifier.exceptions import (
+    CacheError,
+    ConfigError,
+    FetchError,
+    InvalidInputError,
+    PageNotFoundError,
+)
 from minecraft_wiki_mdifier.lib import convert, convert_detailed, convert_many, search
 from minecraft_wiki_mdifier.wiki import LANG_CONFIG
 
@@ -39,6 +44,32 @@ EXIT_NOPERM = 77  # 权限错
 EXIT_CONFIG = 78  # 配置错
 
 LANGUAGES = list(LANG_CONFIG.keys())
+
+
+def _read_config_or_exit() -> tuple[dict, dict]:
+    """读取配置并把配置格式/类型错误映射为 EXIT_CONFIG。"""
+    try:
+        return load_config_with_sources()
+    except ConfigError as exc:
+        click.secho(f"配置错误: {exc}", fg="red", err=True)
+        raise click.exceptions.Exit(EXIT_CONFIG) from exc
+
+
+def _split_marker_format(value: str) -> tuple[str, str]:
+    """解析标记模板；推荐 HTML 标记用 '||' 分隔，也兼容旧的单个 '/'。"""
+    if "||" in value:
+        return tuple(value.split("||", 1))  # type: ignore[return-value]
+    # 旧格式：HTML 标签内部的 '/' 不作为分隔符，只接受 '>/' 后紧跟 '<' 的位置。
+    for index, char in enumerate(value):
+        if (
+            char == "/"
+            and index > 0
+            and value[index - 1] in "}>"
+            and value[index + 1 : index + 2] == "<"
+        ):
+            return value[:index], value[index + 1 :]
+    open_, close = value.split("/", 1)
+    return open_, close
 
 
 @click.group()
@@ -63,8 +94,8 @@ def main():
     "-l",
     "--lang",
     type=click.Choice(LANGUAGES, case_sensitive=False),
-    default="zh",
-    help="语言（默认 zh，支持自动 URL 识别）",
+    default=None,
+    help="语言（默认：URL 用链接语言，标题用配置值；显式传参优先）",
 )
 @click.option(
     "--detail",
@@ -95,14 +126,13 @@ def convert_cmd(
         mdifier convert "铁锭" --detail     # 完整 JSON 输出
         mdifier convert "https://zh.minecraft.wiki/铁锭"
     """
-    cfg = load_config()
-    resolved_lang = lang if lang is not None else cfg.get("lang", "zh")
+    cfg = _read_config_or_exit()[0]
     resolved_variant = variant if variant is not None else cfg.get("variant")
     try:
         if detail:
             import json
 
-            result = convert_detailed(title_or_url, lang=resolved_lang, variant=resolved_variant)
+            result = convert_detailed(title_or_url, lang=lang, variant=resolved_variant)
             content = json.dumps(
                 {
                     "title": result.title,
@@ -114,7 +144,7 @@ def convert_cmd(
                 indent=2,
             )
         else:
-            content = convert(title_or_url, lang=resolved_lang, variant=resolved_variant)
+            content = convert(title_or_url, lang=lang, variant=resolved_variant)
 
         if output:
             try:
@@ -160,7 +190,9 @@ def convert_cmd(
     default=None,
     help="语言（None 则使用配置文件默认值）",
 )
-@click.option("-n", "--num", type=int, default=10, help="返回结果数量（默认 10）")
+@click.option(
+    "-n", "--num", type=click.IntRange(1, 50), default=10, help="返回结果数量（1–50，默认 10）"
+)
 def search_cmd(query: str, lang: str | None, num: int):
     """
     搜索Wiki页面
@@ -168,10 +200,10 @@ def search_cmd(query: str, lang: str | None, num: int):
     示例:
         mdifier search "钻石"
     """
-    cfg = load_config()
+    cfg = _read_config_or_exit()[0]
     resolved_lang = lang if lang is not None else cfg.get("lang", "zh")
     try:
-        results = search(query, lang=resolved_lang)[:num]
+        results = search(query, lang=resolved_lang, limit=num)[:num]
 
         if not results:
             click.echo("未找到结果")
@@ -192,6 +224,9 @@ def search_cmd(query: str, lang: str | None, num: int):
             if i < len(results):
                 click.echo()
 
+    except FetchError as e:
+        click.secho(f"网络错误: {e}", fg="red", err=True)
+        sys.exit(EXIT_TEMPFAIL)
     except Exception as e:
         click.secho(f"错误: {e}", fg="red", err=True)
         sys.exit(EXIT_SOFTWARE)
@@ -257,17 +292,24 @@ def batch_cmd(
         mdifier batch -i pages.txt -o ./out --workers 8
         mdifier batch --from-search "红石" --search-limit 30 -o ./out
     """
-    cfg = load_config()
+    cfg = _read_config_or_exit()[0]
     resolved_lang = lang if lang is not None else cfg.get("lang", "zh")
     resolved_variant = variant if variant is not None else cfg.get("variant")
     resolved_workers = workers if workers is not None else cfg.get("workers", 4)
     resolved_output_dir = output_dir if output_dir is not None else cfg.get("output_dir")
+    resolved_marker_format = (
+        marker_format if marker_format is not None else cfg.get("marker_format")
+    )
+    resolved_no_markers = bool(no_markers or cfg.get("no_markers", False))
     try:
         items: list[str] = list(titles)
         if input_file:
             items.extend(_read_titles_file(input_file))
         if from_search:
-            items.extend(r["title"] for r in search(from_search, lang=resolved_lang)[:search_limit])
+            items.extend(
+                r["title"]
+                for r in search(from_search, lang=resolved_lang, limit=search_limit)[:search_limit]
+            )
         if not items:
             click.secho("错误: 没有提供任何标题（用 -t / -i / --from-search）", fg="red", err=True)
             sys.exit(EXIT_USAGE)
@@ -280,11 +322,18 @@ def batch_cmd(
                 deduped.append(title)
 
         progress = _make_progress(len(deduped), enabled=not no_progress)
-        # 解析 --marker-format / --no-markers 为 converter_factory
+        # 解析 --marker-format / --no-markers（显式 CLI 参数优先于配置）。
         converter_factory = None
-        if marker_format:
+        marker_to_use = resolved_marker_format
+        if marker_format is not None:
+            resolved_no_markers = False
+        if resolved_no_markers:
+            marker_to_use = ""
+        if resolved_no_markers or marker_to_use:
             try:
-                open_, close_ = marker_format.split("/", 1)
+                open_, close_ = (
+                    ("", "") if resolved_no_markers else _split_marker_format(marker_to_use)
+                )
             except ValueError:
                 click.secho(
                     "错误: --marker-format 格式为 'open/close'，必须包含 '/'", fg="red", err=True
@@ -292,30 +341,26 @@ def batch_cmd(
                 sys.exit(EXIT_USAGE)
 
             def _make_converter(item_lang: str, item_variant: str | None, cache: dict | None):
-                c = MarkdownConverter(lang=item_lang, variant=item_variant, template_cache=cache)
+                c = MarkdownConverter(
+                    lang=item_lang,
+                    variant=item_variant,
+                    template_cache=cache,
+                    use_persistent_cache=False,
+                )
                 c.template_marker_open = open_
                 c.template_marker_close = close_
                 return c
 
             converter_factory = _make_converter
-        elif no_markers:
-
-            def _make_converter(item_lang: str, item_variant: str | None, cache: dict | None):
-                c = MarkdownConverter(lang=item_lang, variant=item_variant, template_cache=cache)
-                c.template_marker_open = ""
-                c.template_marker_close = ""
-                return c
-
-            converter_factory = _make_converter
         result = convert_many(
             deduped,
-            lang=resolved_lang,
+            lang=lang,
             variant=resolved_variant,
             max_workers=resolved_workers,
             on_progress=progress,
             converter_factory=converter_factory,
         )
-        _emit_results(result, resolved_output_dir)
+        write_errors = _emit_results(result, resolved_output_dir)
 
         # 报告未展开的模板
         if result.unresolved:
@@ -328,12 +373,21 @@ def batch_cmd(
                 click.secho(f"  - {name}", fg="yellow", err=True)
 
         if result.failed:
-            click.echo(
-                f"\n完成: {len(result.results)} 成功, {len(result.failed)} 失败",
-                err=True,
-            )
             for t, err in result.failed:
                 click.echo(f"  - {t}: {err}", err=True)
+        if result.failed or write_errors:
+            click.echo(
+                f"\n完成: {len(result.results) - len(write_errors)} 成功, "
+                f"{len(result.failed) + len(write_errors)} 失败",
+                err=True,
+            )
+            if write_errors:
+                code = (
+                    EXIT_NOPERM
+                    if any(isinstance(error, PermissionError) for error in write_errors)
+                    else EXIT_IOERR
+                )
+                sys.exit(code)
             sys.exit(EXIT_DATAERR)
         click.echo(f"完成: {len(result.results)} 成功", err=True)
     except Exception as e:
@@ -349,8 +403,7 @@ def config():
 @config.command(name="list")
 def config_list_cmd():
     """列出所有配置项及来源（default / file / env）"""
-    cfg = load_config()
-    sources = get_config_source()
+    cfg, sources = _read_config_or_exit()
     for key in CONFIG_KEYS:
         val = cfg.get(key)
         src = sources.get(key, "default")
@@ -368,8 +421,7 @@ def config_list_cmd():
 @click.argument("key", type=click.Choice(list(CONFIG_KEYS.keys()), case_sensitive=False))
 def config_get_cmd(key: str):
     """读取指定配置项的值"""
-    cfg = load_config()
-    sources = get_config_source()
+    cfg, sources = _read_config_or_exit()
     val = cfg.get(key)
     if val is None:
         click.echo("<未设置>")
@@ -385,12 +437,15 @@ def config_get_cmd(key: str):
 @click.argument("key", type=click.Choice(list(CONFIG_KEYS.keys()), case_sensitive=False))
 @click.argument("value", type=str)
 def config_set_cmd(key: str, value: str):
-    """设置配置项（类型自动推断：4 → int，true → bool，其他 → string）"""
+    """设置配置项（按字段声明类型：workers 为整数，no_markers 为布尔，其余为字符串）"""
     try:
         save_config(key, value)
-        cfg = load_config()
+        cfg = _read_config_or_exit()[0]
         click.secho(f"✓ {key} = {cfg.get(key)}", fg="green")
-    except Exception as e:
+    except ConfigError as e:
+        click.secho(f"设置失败: {e}", fg="red", err=True)
+        sys.exit(EXIT_CONFIG)
+    except OSError as e:
         click.secho(f"设置失败: {e}", fg="red", err=True)
         sys.exit(EXIT_IOERR)
 
@@ -478,7 +533,7 @@ def cache_clear_cmd(yes):
 @cache.command(name="prune")
 def cache_prune_cmd():
     """清理已过期条目（保留 < 7 天的 fresh 条目）"""
-    from minecraft_wiki_mdifier.cache import CACHE_FILE, CACHE_TTL, cache_info
+    from minecraft_wiki_mdifier.cache import cache_info, prune_cache
 
     info = cache_info()
     if not info["exists"]:
@@ -487,19 +542,12 @@ def cache_prune_cmd():
     if info["expired_entries"] == 0:
         click.echo(f"无过期条目（共 {info['entries']} 条目，全部未过期）", err=True)
         return
-    # 加载 → 过滤 → 写回
-    import json
-    import time
-
-    cache = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-    now = time.time()
-    pruned = {k: v for k, v in cache.items() if now - v.get("ts", 0) < CACHE_TTL}
-    removed = len(cache) - len(pruned)
-    CACHE_FILE.write_text(
-        json.dumps(pruned, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    click.secho(f"✓ 清理完成：移除 {removed} 条过期，保留 {len(pruned)} 条", fg="green", err=True)
+    try:
+        removed, remaining = prune_cache()
+    except CacheError as exc:
+        click.secho(f"清理失败: {exc}", fg="red", err=True)
+        sys.exit(EXIT_IOERR)
+    click.secho(f"✓ 清理完成：移除 {removed} 条过期，保留 {remaining} 条", fg="green", err=True)
 
 
 def _read_titles_file(path: str) -> list[str]:
@@ -542,7 +590,7 @@ def _make_progress(total: int, enabled: bool):
     return progress_callback
 
 
-def _emit_results(result, output_dir: str | None) -> None:
+def _emit_results(result, output_dir: str | None) -> list[OSError]:
     """输出结果到 stdout 或文件目录"""
     if not output_dir:
         for i, r in enumerate(result.results):
@@ -550,7 +598,7 @@ def _emit_results(result, output_dir: str | None) -> None:
                 click.echo("\n---\n")
             click.echo(f"# {r.title}\n")
             click.echo(r.markdown)
-        return
+        return []
 
     # 解析为绝对路径：避免 Git Bash 的 MSYS 路径翻译
     out_dir = Path(output_dir).resolve()
@@ -558,19 +606,22 @@ def _emit_results(result, output_dir: str | None) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
     except PermissionError as e:
         click.secho(f"错误: 无写权限创建目录 ({out_dir}): {e}", fg="red", err=True)
-        return
+        return [e]
     except OSError as e:
         click.secho(f"错误: 创建目录失败 ({out_dir}): {e}", fg="red", err=True)
-        return
+        return [e]
     used_names: set[str] = set()
+    errors: list[OSError] = []
     for r in result.results:
         path = _unique_path(out_dir, _slug(r.title) + ".md", used_names)
         try:
             path.write_text(r.markdown, encoding="utf-8")
         except (FileNotFoundError, PermissionError, OSError) as e:
             click.secho(f"警告: 写入失败 ({path}): {e}", fg="yellow", err=True)
+            errors.append(e)
             continue
         used_names.add(path.name)
+    return errors
 
 
 def _slug(title: str) -> str:

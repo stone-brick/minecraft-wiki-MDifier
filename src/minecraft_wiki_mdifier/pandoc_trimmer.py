@@ -11,22 +11,32 @@ WikiText → pypandoc(commonmark_x+raw_attribute)
 """
 
 import re
+from collections.abc import Callable
+from contextvars import ContextVar
 from urllib.parse import unquote
 
 import pypandoc
-import requests
 from bs4 import BeautifulSoup
 from markdownify import markdownify as md
 
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 from minecraft_wiki_mdifier.wiki import LANG_CONFIG
 
+_WRAP_CONFIG: ContextVar[tuple[str, str]] = ContextVar(
+    "mdifier_wrap_config", default=(":::{name}\n", "\n:::\n")
+)
+_INLINE_MODE: ContextVar[bool] = ContextVar("mdifier_inline_mode", default=False)
+_UNRESOLVED_RECORDER: ContextVar[Callable[[str], None] | None] = ContextVar(
+    "mdifier_unresolved_recorder", default=None
+)
+_INLINE_ONLY_RENDERERS = {"itemlink", "trimpalette", "blocklink", "el"}
+
 # =============================================================================
 # 辅助函数
 # =============================================================================
 
 
-def _get_english_title(chinese_title: str, lang: str) -> str | None:
+def _get_english_title(chinese_title: str, lang: str, session) -> str | None:
     """
     通过 langlinks API 获取页面的英文名称
 
@@ -49,7 +59,8 @@ def _get_english_title(chinese_title: str, lang: str) -> str | None:
         "format": "json",
     }
     try:
-        resp = requests.post(api_url, data=params, timeout=10)
+        resp = session.post(api_url, data=params, timeout=10)
+        resp.raise_for_status()
         data = resp.json()
         pages = data.get("query", {}).get("pages", {})
         for page in pages.values():
@@ -60,6 +71,34 @@ def _get_english_title(chinese_title: str, lang: str) -> str | None:
     except Exception:
         pass
     return None
+
+
+def _notify_unresolved(template_content: str) -> None:
+    """把未展开/渲染失败的模板名报告给当前转换器。"""
+    recorder = _UNRESOLVED_RECORDER.get()
+    if recorder is None:
+        return
+    name_part = template_content.lstrip("{").rstrip("}").split("|", 1)[0].strip()
+    if ":" in name_part:
+        name_part = name_part.split(":", 1)[1].strip()
+    if name_part:
+        recorder(name_part)
+
+
+def _rewrite_wiki_urls(rendered: str, static_base: str) -> str:
+    """补全相对 wiki URL，保留已有绝对/协议相对 URL 和 ASCII 百分号编码。"""
+    for prefix in ("/images/", "/w/"):
+        rendered = re.sub(
+            rf"(?<![\w:/]){re.escape(prefix)}",
+            f"{static_base}{prefix}",
+            rendered,
+        )
+    # 只解码非 ASCII 的 UTF-8 百分号序列，保留 %20/%28 等 URL 语法字符。
+    return re.sub(
+        r"(?:%[89A-Fa-f][0-9A-Fa-f])+",
+        lambda match: unquote(match.group(0)),
+        rendered,
+    )
 
 
 def _has_table_data(expanded: dict) -> bool:
@@ -111,7 +150,7 @@ _CITE_BRACKET_PATTERN = re.compile(
 FORMAT_RENDERERS: dict[str, str] = {
     "infobox_table": "_render_template_table",
     "table": "_render_template_table",
-    "mcui": "_render_template_table",
+    "mcui": "_render_mcui",
 }
 
 # 模板名（小写）→ 专用渲染方法名（优先级高于 FORMAT_RENDERERS）
@@ -140,6 +179,10 @@ def wikitext_to_format(
     page_title: str,
     output_format: str,
     lang: str = "zh",
+    *,
+    marker_open: str = ":::{name}\n",
+    marker_close: str = "\n:::\n",
+    on_unresolved: Callable[[str], None] | None = None,
 ) -> str:
     """
     将 WikiText 转换为指定格式
@@ -148,21 +191,29 @@ def wikitext_to_format(
         wikitext: Wiki 文本
         expander: TemplateExpander 实例
         page_title: 页面标题（用于模板展开）
-        output_format: 输出格式 (markdown, html, docx, pdf)
+        output_format: Pandoc Markdown writer，例如 commonmark_x / gfm
         lang: 语言代码
+        marker_open/marker_close: 块级模板标记模板，{name} 会替换为模板名；
+            两者为空字符串时禁用标记
+        on_unresolved: 模板展开/渲染失败时的回调，参数为模板名
 
     Returns:
         转换后的字符串
     """
-    # pypandoc 预处理：commonmark_x + raw_attribute 保留无法处理的模板为 {=mediawiki} 块
-    result = pypandoc.convert_text(
-        wikitext,
-        f"{output_format}+raw_attribute",
-        format="mediawiki",
-        extra_args=["--from", "mediawiki"],
-    )
-    # 替换 {=mediawiki} 块为渲染后的 Markdown
-    return _replace_mediawiki_blocks(result, expander, page_title, lang)
+    wrap_token = _WRAP_CONFIG.set((marker_open, marker_close))
+    unresolved_token = _UNRESOLVED_RECORDER.set(on_unresolved)
+    try:
+        # pypandoc 预处理：raw_attribute 保留无法处理的模板为 {=mediawiki} 块
+        result = pypandoc.convert_text(
+            wikitext,
+            f"{output_format}+raw_attribute",
+            format="mediawiki",
+        )
+        # 替换 {=mediawiki} 块为渲染后的 Markdown
+        return _replace_mediawiki_blocks(result, expander, page_title, lang)
+    finally:
+        _UNRESOLVED_RECORDER.reset(unresolved_token)
+        _WRAP_CONFIG.reset(wrap_token)
 
 
 # =============================================================================
@@ -186,12 +237,13 @@ def _replace_mediawiki_blocks(
             expanded = expander.expand(template_content, page_title)
             expanded_text = expanded.get("text", "")
             if expanded_text.startswith("[[:Template:") and expanded_text.endswith("]]"):
+                _notify_unresolved(template_content)
                 return match.group(0)
 
             # Trade uses 空表格修复：尝试注入英文参数重试
             tmpl_name = expanded.get("template_name", "").lower()
             if tmpl_name == "trade uses" and not _has_table_data(expanded):
-                english_name = _get_english_title(page_title, lang)
+                english_name = _get_english_title(page_title, lang, expander.session)
                 if english_name:
                     retried = expander.expand(f"{{{{Trade uses|{english_name}}}}}", page_title)
                     if _has_table_data(retried):
@@ -199,30 +251,36 @@ def _replace_mediawiki_blocks(
 
             return _render_template_to_markdown(expanded, lang)
         except Exception:
+            _notify_unresolved(template_content)
             return match.group(0)
 
     def inline_replacer(match: re.Match) -> str:
         template_content = match.group(1).strip()
         if not template_content:
             return match.group(0)
+        token = _INLINE_MODE.set(True)
         try:
             expanded = expander.expand(template_content, page_title)
             expanded_text = expanded.get("text", "")
             if expanded_text.startswith("[[:Template:") and expanded_text.endswith("]]"):
+                _notify_unresolved(template_content)
                 return match.group(0)
 
             # Trade uses 空表格修复（内联模板同理）
             tmpl_name = expanded.get("template_name", "").lower()
             if tmpl_name == "trade uses" and not _has_table_data(expanded):
-                english_name = _get_english_title(page_title, lang)
+                english_name = _get_english_title(page_title, lang, expander.session)
                 if english_name:
                     retried = expander.expand(f"{{{{Trade uses|{english_name}}}}}", page_title)
                     if _has_table_data(retried):
-                        return _render_template_to_markdown(retried, lang)
+                        return _render_template_to_markdown(retried, lang).strip()
 
-            return _render_template_to_markdown(expanded, lang)
+            return _render_template_to_markdown(expanded, lang).strip()
         except Exception:
+            _notify_unresolved(template_content)
             return match.group(0)
+        finally:
+            _INLINE_MODE.reset(token)
 
     # 先替换块级模板
     text = _MEDIAWIKI_BLOCK_PATTERN.sub(block_replacer, text)
@@ -271,9 +329,24 @@ def _render_template_to_markdown(expanded: dict, lang: str) -> str:
 
 def _wrap_template(class_name: str | None, body: str) -> str:
     """用模板标记包裹内容（class_name 为 None 时直接返回）"""
-    if not class_name:
+    if not class_name or _INLINE_MODE.get() or str(class_name).lower() in _INLINE_ONLY_RENDERERS:
         return body
-    return f":::{class_name}\n{body}\n:::\n"
+    marker_open, marker_close = _WRAP_CONFIG.get()
+    if not marker_open and not marker_close:
+        return body
+    name = str(class_name)
+    return f"{marker_open.replace('{name}', name)}{body}{marker_close.replace('{name}', name)}"
+
+
+def _render_mcui(expanded: dict, lang: str) -> str:
+    """把 mcui 的结构化配方文本放入代码块，避免把内部 | / -> 转义成坏表格。"""
+    table = expanded.get("table") or []
+    lines = [str(cell).strip() for row in table for cell in row if str(cell).strip()]
+    if not lines:
+        return _render_html_generic(expanded, lang)
+    body = "```text\n" + "\n".join(lines) + "\n```"
+    name = expanded.get("template_name") or expanded.get("class")
+    return _wrap_template(name, body) if name else body
 
 
 def _render_template_table(expanded: dict, lang: str) -> str:
@@ -283,17 +356,20 @@ def _render_template_table(expanded: dict, lang: str) -> str:
         """格式化单元格：转义 | 和换行"""
         return str(cell).replace("\n", "<br/>").replace("|", "\\|")
 
-    table = expanded.get("table", [])
-    if not table:
+    table = expanded.get("table") or []
+    if not table or not any(table):
         return expanded.get("text", "")
 
+    width = max(len(row) for row in table)
+    normalized = [
+        [str(cell) if cell is not None else "" for cell in row] + [""] * (width - len(row))
+        for row in table
+    ]
     lines = []
-    for row in table:
+    for row in normalized:
         lines.append("| " + " | ".join(format_cell(cell) for cell in row) + " |")
 
-    if len(table) > 0:
-        col_count = len(table[0])
-        lines.insert(1, "| " + " | ".join(["---"] * col_count) + " |")
+    lines.insert(1, "| " + " | ".join(["---"] * width) + " |")
 
     name = expanded.get("template_name") or expanded.get("class")
     if not name:
@@ -328,7 +404,7 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
         return _render_html_generic(expanded, lang)
 
     # 1. 解析所有行（BeautifulSoup 元素）
-    all_trs = table.find_all("tr")
+    all_trs = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
     if not all_trs:
         return _render_html_generic(expanded, lang)
 
@@ -336,12 +412,14 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
     header_trs = []
     data_trs = []
     for tr in all_trs:
-        ths = tr.find_all("th")
-        tds = tr.find_all("td")
-        if ths and not tds:
-            header_trs.append(ths)
-        elif tds:
-            data_trs.append(tds)
+        cells = tr.find_all(["th", "td"], recursive=False)
+        if not cells:
+            continue
+        if any(cell.name == "td" for cell in cells):
+            # 含 td 的才是数据行；同时保留其中的 th 行标题及 DOM 顺序。
+            data_trs.append(cells)
+        else:
+            header_trs.append(cells)
 
     if not header_trs:
         return _render_html_generic(expanded, lang)
@@ -368,7 +446,7 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
 
     # 5. 生成 Markdown
     lines = []
-    header_cells = [d["text"] for d in col_defs]
+    header_cells = [d["text"].replace("\n", "<br/>").replace("|", "\\|") for d in col_defs]
     lines.append("| " + " | ".join(header_cells) + " |")
     lines.append("| " + " | ".join(["---"] * len(col_defs)) + " |")
 
@@ -430,9 +508,7 @@ def _render_droptable(expanded: dict, lang: str) -> str:
 
     # 替换相对路径
     static_base = LANG_CONFIG[lang]["static_base"]
-    rendered = rendered.replace("/images/", f"{static_base}/images/")
-    rendered = rendered.replace("/w/", f"{static_base}/w/")
-    rendered = unquote(rendered)
+    rendered = _rewrite_wiki_urls(rendered, static_base)
 
     # 转换 Pandoc 风格的 [[A]](cite_note-xxx) 或 [A](cite_note-xxx) 为 [^A]
     def replace_ref(m):
@@ -442,7 +518,9 @@ def _render_droptable(expanded: dict, lang: str) -> str:
         base_key = parts[0] if len(parts) == 2 and parts[1].isdigit() else cite_id
         # 查找 base_key 对应的 label
         for key, (label, _) in footnotes.items():
-            if key.startswith(base_key):
+            key_parts = key.rsplit("-", 1)
+            key_base = key_parts[0] if len(key_parts) == 2 and key_parts[1].isdigit() else key
+            if key_base == base_key:
                 return f"[^{label}]"
         return m.group(0)  # 未找到则保留原样
 
@@ -465,59 +543,43 @@ def _render_droptable(expanded: dict, lang: str) -> str:
 
 
 def _build_col_defs(header_trs) -> list[dict]:
-    """
-    从多行表头构建列定义
-
-    算法：
-    - 遍历每一行（非最后一行），按 colspan 展开为 N 个列
-    - 每个展开后的列使用子行中对应的标签
-    - rowspan>1 作为 1 列（后续行显示空）
-    """
-    if len(header_trs) == 1:
-        # 单行表头
-        col_defs = []
-        for th in header_trs[0]:
-            text = th.get_text(strip=True)
-            col_defs.append({"text": text})
-        return col_defs
-
-    # 多行表头：建立列定义
-    # 子行标签（最后一行）提供每个实际列的标签
-    last_row = header_trs[-1]
-    sub_labels = [th.get_text(strip=True) for th in last_row]
-
-    col_defs = []
-    sub_idx = 0
-
-    for row in header_trs[:-1]:
+    """从任意行数的表头网格生成展平列名，支持 rowspan/colspan 混用。"""
+    if not header_trs:
+        return []
+    occupied: dict[tuple[int, int], str] = {}
+    for row_index, row in enumerate(header_trs):
+        col_index = 0
         for th in row:
-            rowspan = int(th.get("rowspan", 1))
-            colspan = int(th.get("colspan", 1))
-            parent_text = th.get_text(strip=True)
-
-            if rowspan > 1:
-                # rowspan>1：作为 1 列（后续行显示空）
-                col_defs.append({"text": parent_text})
-                sub_idx += 1  # 占据子行中的 1 列
-                continue
-
-            if colspan > 1:
-                # colspan>1：展开为 N 个列，每个使用子行的对应标签
-                for _ in range(colspan):
-                    sub_text = sub_labels[sub_idx] if sub_idx < len(sub_labels) else ""
-                    sub_idx += 1
-                    if sub_text:
-                        col_defs.append({"text": f"{parent_text}({sub_text})"})
-                    else:
-                        col_defs.append({"text": parent_text})
-            else:
-                sub_text = sub_labels[sub_idx] if sub_idx < len(sub_labels) else ""
-                sub_idx += 1
-                if sub_text:
-                    col_defs.append({"text": f"{parent_text}({sub_text})"})
-                else:
-                    col_defs.append({"text": parent_text})
-
+            while (row_index, col_index) in occupied:
+                col_index += 1
+            try:
+                rowspan = max(1, int(th.get("rowspan", 1)))
+                colspan = max(1, int(th.get("colspan", 1)))
+            except (TypeError, ValueError):
+                rowspan, colspan = 1, 1
+            text = th.get_text(strip=True)
+            for dr in range(rowspan):
+                for dc in range(colspan):
+                    occupied.setdefault(
+                        (row_index + dr, col_index + dc),
+                        text if dr == 0 else "",
+                    )
+            col_index += colspan
+    if not occupied:
+        return []
+    col_count = max(col for _, col in occupied) + 1
+    col_defs = []
+    for col in range(col_count):
+        labels: list[str] = []
+        for row in range(len(header_trs)):
+            text = occupied.get((row, col), "")
+            if text and (not labels or labels[-1] != text):
+                labels.append(text)
+        if len(labels) <= 1:
+            flattened = labels[0] if labels else ""
+        else:
+            flattened = f"{labels[0]}({' / '.join(labels[1:])})"
+        col_defs.append({"text": flattened})
     return col_defs
 
 
@@ -531,45 +593,28 @@ def _place_row_cells(row_cells: list, col_defs: list, col_state: dict) -> tuple[
     """
     num_cols = len(col_defs)
     placed = [""] * num_cols
-    col_idx = 0
-    cell_idx = 0
-
-    while col_idx < num_cols and cell_idx < len(row_cells):
-        if col_idx in col_state:
-            # 该列被 rowspan 占据，跳过
-            col_idx += 1
-            continue
-
-        cell = row_cells[cell_idx]
-        cell_idx += 1
-
-        # 先检查并跳过所有被占据的列
-        while col_idx < num_cols and col_idx in col_state:
-            col_idx += 1
-        if col_idx >= num_cols:
+    # col_state 的值是“包括本行在内还要占用几行”；先缩短上一行遗留的 rowspan。
+    next_state = {
+        col: (text, remaining - 1) for col, (text, remaining) in col_state.items() if remaining > 1
+    }
+    cursor = 0
+    for cell in row_cells:
+        span = max(1, int(cell.get("colspan", 1)))
+        rowspan = max(1, int(cell.get("rowspan", 1)))
+        free_cols: list[int] = []
+        scan = cursor
+        while scan < num_cols and len(free_cols) < span:
+            if scan not in col_state:
+                free_cols.append(scan)
+            scan += 1
+        if not free_cols:
             break
-
-        # 占据 colspan 个列
-        for offset in range(cell["colspan"]):
-            if col_idx + offset >= num_cols:
-                break
-            # offset == 0 时放置文本，offset > 0 时留空
-            placed[col_idx + offset] = cell["text"] if offset == 0 else ""
-
-        # 更新 col_state：标记所有被占据的列（remaining 不在这里缩减）
-        if cell["rowspan"] > 1:
-            for c in range(col_idx, min(col_idx + cell["colspan"], num_cols)):
-                col_state[c] = (cell["text"], cell["rowspan"] - 1)
-        col_idx += cell["colspan"]
-
-    # 每行结束后，统一缩减所有 rowspan remaining
-    new_state = {}
-    for c, (text, remaining) in col_state.items():
-        if remaining >= 1:
-            new_state[c] = (text, remaining - 1)
-    col_state = new_state
-
-    return placed, col_state
+        placed[free_cols[0]] = cell["text"]
+        if rowspan > 1:
+            for col in free_cols:
+                next_state[col] = (cell["text"], rowspan - 1)
+        cursor = free_cols[-1] + 1
+    return placed, next_state
 
 
 def _render_html_generic(expanded: dict, lang: str) -> str:
@@ -586,13 +631,9 @@ def _render_html_generic(expanded: dict, lang: str) -> str:
 
     rendered = md(html, heading_style="atx", bullet_char="-")
 
-    # 替换相对路径为完整 URL
+    # 替换相对路径为完整 URL，并仅解码非 ASCII 的百分号序列
     static_base = LANG_CONFIG[lang]["static_base"]
-    rendered = rendered.replace("/images/", f"{static_base}/images/")
-    rendered = rendered.replace("/w/", f"{static_base}/w/")
-
-    # 解码 URL 中的百分号编码（如 %E9%93%81 -> 铁）
-    rendered = unquote(rendered)
+    rendered = _rewrite_wiki_urls(rendered, static_base)
 
     name = expanded.get("template_name") or expanded.get("class")
     if not name:
@@ -799,53 +840,6 @@ def _render_navbox_items(info: dict, lang: str) -> str:
 
     # Fallback: 用 markdownify 处理
     return _render_html_generic(info, lang)
-
-    lines = []
-    current_category = ""
-
-    def process_element(elem):
-        """递归处理元素，返回 (is_heading, text) 元组"""
-        tag = elem.name
-        if tag == "th":
-            th_class = elem.get("class", [])
-            text = elem.get_text(strip=True)
-            if "navbox-top" in th_class:
-                # 导航栏标题，跳过
-                return False, None
-            elif "navbox-middle" in th_class:
-                # 一级分类
-                return True, ("category", text)
-            else:
-                # 二级分类标题
-                return True, ("subcategory", text)
-        elif tag == "li":
-            text = elem.get_text(strip=True)
-            return True, ("item", text)
-        return False, None
-
-    # 收集所有 th 和 li（保持文档顺序）
-    elements = []
-    for elem in navbox.find_all(["th", "li"]):
-        is_valid, data = process_element(elem)
-        if is_valid and data:
-            elements.append(data)
-
-    # 转换为行
-    for elem_type, text in elements:
-        if elem_type == "category":
-            if current_category and lines:
-                lines.append("")
-            lines.append(f"**{text}**")
-            current_category = text
-        elif elem_type == "subcategory":
-            lines.append(f"*{text}*")
-        elif elem_type == "item":
-            lines.append(f"- {text}")
-
-    if not lines:
-        return _render_html_generic(info, lang)
-
-    return _wrap_template("Navbox items", "\n".join(lines))
 
 
 def _render_bv(info: dict, lang: str) -> str:

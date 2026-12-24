@@ -35,20 +35,11 @@
 - **HTML 清理**：BeautifulSoup + markdownify 清理冗余属性
 - **模板标记 `:::name`**：解决模板信息省略的问题
 
-**性能对比**（转换工作台、苦力怕、苹果、铁锭、Minecraft；5 个页面）：
-
-| 方案        | 耗时     | 加速比        |
-| --------- | ------ | ---------- |
-| 无缓存串行（基线） | 137.40s | 1.0x       |
-| 无缓存并发     | 84.13s | 1.6x       |
-| 有缓存（冷）    | 92.08s | 1.5x       |
-| 有缓存（热）    | 3.41s  | **40.3x**  |
-
-> 有缓存（冷）包含磁盘缓存加载开销，对小批量略慢于无缓存并发；对大批量场景缓存收益更明显。
+> 旧版性能表的实验混入了批内共享缓存、持久缓存与并发变量，已撤下，不能作为可复现的加速比。`scripts/benchmark.py` 现固定批内缓存比较线程数，并只在独立临时目录测试持久缓存冷热；脚本结果仍是单次观察，不是稳定基准。
 
 ## 安装
 
-**需要 Python >= 3.11**
+**需要 Python >= 3.11，并单独安装 Pandoc 可执行文件**（`pypandoc` 不捆绑 Pandoc）。
 
 ```bash
 # 从 PyPI 安装（推荐）
@@ -56,6 +47,9 @@ pip install minecraft-wiki-mdifier
 
 # 本地开发模式
 pip install -e .
+
+# 按平台安装 Pandoc，例如 Windows: winget install --id JohnMacFarlane.Pandoc
+# 或安装自带二进制的 Python 包: pip install pypandoc_binary（替代 pypandoc）
 ```
 
 安装后验证：
@@ -126,14 +120,15 @@ result = convert_detailed("Iron Ingot")
 print(result.markdown)  # 干净文本，可直接用于分块和向量化
 ```
 
-**MOD 开发数据查询**
-获取村民交易、怪物掉落等结构化数据：
+**检查详细展开信息**
+`convert_detailed` 的 `templates` 是本次页面实际使用的内部展开缓存；键为不透明缓存键，值包含 `html/text/format/table` 等字段，不是按 `trade` 等语义名索引的公开结构化数据：
 
 ```python
 from minecraft_wiki_mdifier import convert_detailed
 
-result = convert_detailed("Armorer")
-print(result.templates["trade"])  # 渲染后的交易表格 Markdown
+result = convert_detailed("铁锭")
+for entries in result.templates.values():
+    print(entries.get("template_name"), entries.get("text", "")[:120])
 ```
 
 ## CLI 参考
@@ -147,7 +142,7 @@ mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
 | 选项             | 说明                                           |
 | -------------- | -------------------------------------------- |
 | `-o, --output` | 输出文件路径                                       |
-| `-l, --lang`   | 语言（None 则使用配置文件默认值）                           |
+| `-l, --lang`   | 语言；不传时 URL 用链接语言，普通标题用配置默认值；显式传参优先 |
 | `--detail`     | 输出完整 JSON（含 title、markdown、source、templates） |
 | `--variant`    | 语言变体（如 zh-cn、zh-tw、zh-hk）                     |
 
@@ -160,7 +155,7 @@ mdifier search "QUERY" [-l {zh|en|ja}] [-n NUM]
 | 选项           | 说明                |
 | ------------ | ----------------- |
 | `-l, --lang` | 语言（None 则使用配置文件默认值） |
-| `-n NUM`     | 返回结果数（默认 10）       |
+| `-n NUM`     | 返回结果数（1–50，默认 10） |
 
 ### batch
 
@@ -179,7 +174,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `-o, --output-dir` | 输出目录（None 则使用配置文件默认值；为 None 则打印到 stdout） |
 | `--workers`        | 跨页并发抓取数（None 则使用配置文件默认值）                |
 | `--no-progress`    | 禁用进度条                                      |
-| `--marker-format`  | 自定义模板标记，格式 `open/close`（`{name}` 为模板类名占位符） |
+| `--marker-format`  | 自定义块级标记，推荐 `open||close`（`{name}` 为模板名占位符；也兼容简单 `open/close`） |
 | `--no-markers`     | 禁用模板起讫标记（`:::name`）                        |
 
 ### cache
@@ -197,14 +192,14 @@ mdifier cache info|clear|prune
 ```bash
 mdifier config list              # 列出所有配置项及来源
 mdifier config get <key>        # 读取配置项
-mdifier config set <key> <value> # 设置配置项（类型自动推断）
+mdifier config set <key> <value> # 设置配置项（按字段类型：workers=int，no_markers=bool，其余=string）
 mdifier config path             # 显示配置文件路径
 mdifier config edit             # 用默认编辑器打开
 ```
 
 - **配置文件**：`~/.config/mdifier/config.toml`（XDG 标准）
 - **支持的 key**：`lang`、`variant`、`workers`、`output_dir`、`marker_format`、`no_markers`
-- **类型自动推断**：`"4"` → int，`"true"` → bool，其他 → string
+- **类型按字段声明**：字符串字段即使写成 `"2026"`/`"true"` 也保持字符串；`workers` 转整数，`no_markers` 接受 true/false/yes/no/1/0
 - **优先级**：`默认值 < 配置文件 < 环境变量 MDIFFER_* < CLI 参数`
 
 ## Python API
@@ -239,8 +234,7 @@ for r in results[:5]:
     print(f"{r['title']}: {r['description']}")
 ```
 
-> 所有 API 参数（`lang`、`variant`、`max_workers`、`output_dir` 等）均可省略，
-> 默认值来自 `~/.config/mdifier/config.toml` 或环境变量 `MDIFFER_*`。`
+> `lang`、`variant`、`max_workers`、`limit` 可省略；普通标题的默认语言来自配置或环境变量。`output_dir` 只属于 CLI 配置，不是 Python API 参数。不传 `lang` 时 URL 使用链接语言，显式 `lang` 优先于链接语言。
 
 ### URL 自动识别
 
@@ -249,17 +243,18 @@ for r in results[:5]:
 | `https://zh.minecraft.wiki/wiki/铁锭`      | zh                  |
 | `https://minecraft.wiki/wiki/Iron_Ingot` | en                  |
 | `https://ja.minecraft.wiki/wiki/鉄`       | ja                  |
-| 纯标题                                      | 使用 `lang` 参数（默认 zh） |
+| `https://minecraft.wiki/w/Iron_Ingot`    | en（实际短链接；忽略 query/fragment） |
+| 纯标题                                      | 使用 `lang` 参数或配置（默认 zh） |
 
 ### 跨语言批量
 
 ```python
 items = [
     "钻石",  # zh
-    "https://minecraft.wiki/wiki/Diamond",  # en（URL 识别）
-    "Iron Ingot",  # 使用默认 lang
+    "https://minecraft.wiki/wiki/Diamond",  # en（不传 lang 时使用链接语言）
+    "https://ja.minecraft.wiki/wiki/ダイヤモンド",  # ja
 ]
-result = convert_many(items, lang="zh")
+result = convert_many(items)  # 显式传 lang 会优先于 URL 语言
 ```
 
 ## 高级用法
@@ -270,15 +265,15 @@ result = convert_many(items, lang="zh")
 from minecraft_wiki_mdifier.converter import MarkdownConverter
 
 c = MarkdownConverter()
-c.template_marker_open = "<details><summary>{name}</summary>"
-c.template_marker_close = "</details>"
+c.template_marker_open = "<details><summary>{name}</summary>\n"
+c.template_marker_close = "\n</details>\n"
 ```
 
 CLI 端用 `--marker-format`：
 
 ```bash
-mdifier batch -t 钻石 --marker-format '<details><summary>{name}</summary></details>/</details>'
-# 格式为 open/close，即 <开启标签>/<闭合标签>
+mdifier batch -t 钻石 --marker-format '<details><summary>{name}</summary>||</details>'
+# 推荐 open||close；也兼容不含 '/' 歧义的简单 open/close。行内模板不会加块标记。
 ```
 
 ### 批量取消
@@ -290,7 +285,7 @@ from minecraft_wiki_mdifier.converter import MarkdownConverter
 c = MarkdownConverter(lang="zh")
 threading.Timer(0.5, c.cancel).start()  # 0.5 秒后取消
 
-convert_many(["钻石", "铁锭", "附魔台"], converter_factory=lambda l, cache: c)
+convert_many(["钻石", "铁锭", "附魔台"], converter_factory=lambda l, v, cache: c)
 
 print(c.is_cancelled())  # True
 print(c.unresolved_templates)  # frozenset({'HistoryTable', ...})
@@ -300,11 +295,11 @@ print(c.unresolved_templates)  # frozenset({'HistoryTable', ...})
 
 ```python
 shared = {}
-convert("钻石", template_cache=shared)  # 24 条模板展开
-convert("铁锭", template_cache=shared)  # 增量 17 条，24 条共享
+convert("钻石", template_cache=shared)
+convert("铁锭", template_cache=shared)  # 复用上一调用展开的模板
 ```
 
-注意：`template_cache` 参数是进程内共享，不写盘；磁盘缓存（`~/.cache/mdifier/`）跨进程共享。
+`template_cache` 是一个字典，用于多次调用间复用模板结果。注入该字典时默认只做内存共享，不写盘也不覆盖磁盘缓存；不传时 `convert` 使用跨进程磁盘缓存。缓存条目按语言、variant、页面标题和模板调用共同隔离。
 
 ### 颜色代码
 
@@ -322,12 +317,11 @@ f.clean("&e黄色&r重置")  # '[yellow]黄色[reset]重置'
 | 模板                     | 输出                                    |
 | ---------------------- | ------------------------------------- |
 | `Infobox`（物品信息框）       | 两列 Markdown 表格                        |
-| `Crafting`（合成表）        | 三列：材料 / 配方 / 描述                       |
+| `Crafting` 等 `mcui`（合成/熔炼/锻造配方） | fenced `text` 网格与产物说明，不再把网格内部 `|` 转义为坏表格 |
 | `DropTable`（掉落表）      | Markdown 表格 + 掉落注释脚注（`[^A]` 等）       |
-| `mcui`（合成台/熔炉/织布机/锻造台） | 3x3 网格文本 + 物品描述                       |
 | `Hatnote`、`Quote`      | markdownify 转为 Markdown               |
 | 其他未识别模板                | 通用 markdownify 转换                     |
-| 展开失败                   | 回退文本 `[模板名: k=v]`，标记为 `class="error"` |
+| 展开/渲染失败              | 保留原始占位符，并把模板名记入 `unresolved_templates` / `unresolved` |
 
 所有模板统一通过 `action=parse` API 展开，缓存命中时无需网络请求。
 
@@ -335,8 +329,8 @@ f.clean("&e黄色&r重置")  # '[yellow]黄色[reset]重置'
 
 - **位置**：`~/.cache/mdifier/templates.json`
 - **TTL**：7 天
-- **共享**：跨进程、跨运行
-- **加速**：首次 ~6s，二次 ~1s（约 **5.4x**）
+- **共享**：跨进程、跨运行；注入的 `template_cache` 字典不写盘
+- **TTL**：从条目首次抓取时间起 7 天；写入不会重置旧条目时间戳，加载、`cache info` 与 `prune` 对缺失时间戳统一视为过期
 
 Python API：
 
@@ -353,11 +347,11 @@ if info["size_mb"] > 100:
 ### Python 异常
 
 ```python
-from minecraft_wiki_mdifier import convert, InvalidInputError
+from minecraft_wiki_mdifier import convert, PageNotFoundError
 
 try:
     md = convert("nonexistent_xyz_123")
-except InvalidInputError as e:  # 继承自 ValueError
+except PageNotFoundError as e:
     print(f"失败: {e}")
 ```
 
@@ -370,7 +364,8 @@ MdifierError
 │   ├── NetworkError
 │   ├── WikiAPIError
 │   └── PageNotFoundError
-└── CacheError (OSError)
+├── CacheError (OSError)
+└── ConfigError (ValueError)
 ```
 
 ### CLI 退出码
@@ -378,11 +373,12 @@ MdifierError
 | 退出码 | 名称            | 含义                |
 | --- | ------------- | ----------------- |
 | 0   | 成功            | 全部 OK             |
-| 64  | `EX_USAGE`    | 命令行参数错            |
+| 2   | Click         | 命令行参数/用法解析错误（Click 默认） |
+| 64  | `EX_USAGE`    | 进入命令后的输入/用法错误 |
 | 65  | `EX_DATAERR`  | 数据错（页面不存在、批量部分失败） |
-| 70  | `EX_SOFTWARE` | 内部软件错             |
-| 74  | `EX_IOERR`    | 本地 I/O 错          |
-| 75  | `EX_TEMPFAIL` | 网络临时失败            |
+| 70  | `EX_SOFTWARE` | 内部软件错（含 search 的未预期异常） |
+| 74  | `EX_IOERR`    | 本地 I/O/缓存写入失败      |
+| 75  | `EX_TEMPFAIL` | 网络/搜索临时失败          |
 | 77  | `EX_NOPERM`   | 权限错               |
 | 78  | `EXIT_CONFIG` | 配置错              |
 
@@ -431,8 +427,6 @@ pandoc_trimmer 渲染器分发 — 专用渲染器 > 通用 markdownify
 Markdown
 ```
 
-> **注意**：`parser.py` 在当前架构下未使用，是遗留代码。
-
 ## 参与贡献
 
 欢迎任何形式的贡献：
@@ -449,6 +443,8 @@ cd minecraft-wiki-MDifier
 pip install -e ".[dev]"
 pytest
 ```
+
+代码检查、覆盖率、样本获取等完整流程见[开发指南](./docs/development.md)；内部架构见[架构说明](./docs/architecture.md)，全部文档见[文档索引](./docs/README.md)。
 
 ## License
 
