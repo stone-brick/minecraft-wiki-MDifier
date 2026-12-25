@@ -7,6 +7,7 @@ import pytest
 from bs4 import BeautifulSoup
 
 from minecraft_wiki_mdifier.exceptions import InvalidInputError, WikiAPIError
+from minecraft_wiki_mdifier.rendering.html_extraction import TemplateHtmlParser
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 
 
@@ -103,7 +104,7 @@ class TestDetectFormat:
 
     def test_infobox_table_priority_over_mcui(self):
         """infobox_table 优先级高于 mcui"""
-        from minecraft_wiki_mdifier.template_expander import FORMAT_DETECTORS
+        from minecraft_wiki_mdifier.rendering.html_extraction import FORMAT_DETECTORS
 
         # 同时有 infobox-row 和 mcui class 的 elem
         elem = MagicMock()
@@ -194,9 +195,7 @@ class TestParseTable:
             '<table class="wikitable"><tr><th>名称</th><th>描述</th></tr>'
             "<tr><td>成就A</td><td>说明</td></tr></table></div>"
         )
-        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
-            html, "{{load achievements|a}}"
-        )
+        result = TemplateHtmlParser().parse_expanded_html(html, "{{load achievements|a}}")
         assert result["format"] == "table"
         assert "主条目：成就" in result["html"]
         assert ["成就A", "说明"] in result["table"]
@@ -208,9 +207,7 @@ class TestParseTable:
             "<tr><th>Rarity tier</th><td>Common</td></tr>"
             "<tr><th>Renewable</th><td>Yes</td></tr></table></div>"
         )
-        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
-            html, "{{Infobox item}}"
-        )
+        result = TemplateHtmlParser().parse_expanded_html(html, "{{Infobox item}}")
         assert result["format"] == "infobox_table"
         assert result["table"] == [["Rarity tier", "Common"], ["Renewable", "Yes"]]
 
@@ -231,9 +228,7 @@ class TestParseTable:
             '<table class="infobox-rows"><tr><th>Rarity tier</th><td>Common</td></tr></table>'
             "</div>"
         )
-        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
-            html, "{{Infobox item}}"
-        )
+        result = TemplateHtmlParser().parse_expanded_html(html, "{{Infobox item}}")
         assert result["format"] == "infobox_table"
         assert result["table"] == [["Rarity tier", "Common"]]
         assert "history-json" not in result["html"]
@@ -255,9 +250,7 @@ class TestParseTable:
             f"{json.dumps(payload)}</pre>"
             '<table class="infobox-rows"></table></div>'
         )
-        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(
-            html, "{{Infobox item}}"
-        )
+        result = TemplateHtmlParser().parse_expanded_html(html, "{{Infobox item}}")
         assert result["table"] == [["Rarity tier", "? Missing"]]
 
     def test_table_spans_produce_rectangular_matrix(self):
@@ -268,7 +261,7 @@ class TestParseTable:
             '<tr><td rowspan="2">x</td><td>y</td><td>z</td></tr>'
             "<tr><td>q</td><td>r</td></tr></table></div>"
         )
-        result = TemplateExpander("zh", template_cache={})._parse_expanded_html(html, "{{T}}")
+        result = TemplateHtmlParser().parse_expanded_html(html, "{{T}}")
         assert result["table"] == [
             ["A", "B", ""],
             ["", "Sub1", "Sub2"],
@@ -288,8 +281,8 @@ class TestParseTable:
             "</div>",
             "html.parser",
         )
-        expander = TemplateExpander("zh", template_cache={})
-        assert expander._parse_grid_input(soup.find(class_="mcui-input")) == ("[铁粒|铁粒|铁粒]")
+        parser = TemplateHtmlParser()
+        assert parser._parse_grid_input(soup.find(class_="mcui-input")) == "[铁粒|铁粒|铁粒]"
 
 
 class TestTimeoutBehavior:
@@ -455,7 +448,7 @@ class TestItemTitleStyleSource:
     """物品标题从 DOM minetip 字段保留样式，不猜测普通文本中的 &。"""
 
     def setup_method(self):
-        self.expander = TemplateExpander("zh", template_cache={})
+        self.parser = TemplateHtmlParser()
 
     def _item(self, attrs: str, inner: str = "") -> BeautifulSoup:
         return BeautifulSoup(
@@ -468,7 +461,7 @@ class TestItemTitleStyleSource:
             'data-minetip-title="&amp;eBolt Armor Trim" '
             'data-minetip-text="&amp;7Smithing Template//Applies to:"'
         )
-        assert self.expander._format_item(item) == "[yellow]Bolt Armor Trim"
+        assert self.parser._format_item(item) == "[yellow]Bolt Armor Trim"
 
     def test_legacy_minetip_title_keeps_color_but_drops_tooltip(self):
         item = self._item(
@@ -476,18 +469,18 @@ class TestItemTitleStyleSource:
             'data-image="x"',
             '<a title="哨兵盔甲纹饰"></a>',
         )
-        assert self.expander._format_item(item) == "[yellow]哨兵盔甲纹饰"
+        assert self.parser._format_item(item) == "[yellow]哨兵盔甲纹饰"
 
     def test_plain_title_with_ampersand_is_not_parsed(self):
         item = self._item('title="R&amp;D"', '<a title="R&amp;D"></a>')
-        assert self.expander._format_item(item) == "R&D"
+        assert self.parser._format_item(item) == "R&D"
 
     def test_minetip_text_only_uses_plain_anchor_title_without_parsing(self):
         item = self._item(
             'data-minetip-text="/&amp;7When in Main Hand:/&amp;9+2 Armor"',
             '<a title="R&amp;D"></a>',
         )
-        assert self.expander._format_item(item) == "R&D"
+        assert self.parser._format_item(item) == "R&D"
 
     def test_output_slot_uses_same_structured_extraction(self):
         soup = BeautifulSoup(
@@ -496,6 +489,6 @@ class TestItemTitleStyleSource:
             "</span></span></span>",
             "html.parser",
         )
-        assert self.expander._parse_output(soup.find(class_="mcui-output")) == (
+        assert self.parser._parse_output(soup.find(class_="mcui-output")) == (
             "[yellow]哨兵盔甲纹饰"
         )

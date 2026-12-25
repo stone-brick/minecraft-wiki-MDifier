@@ -1,9 +1,10 @@
 """测试 converter.py"""
 
 import base64
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from minecraft_wiki_mdifier.converter import MarkdownConverter
+from minecraft_wiki_mdifier.documents import DocumentKind, DocumentOrigin, RenderOutput
 from minecraft_wiki_mdifier.wiki import WikiPage
 
 
@@ -37,7 +38,7 @@ class TestMarkdownConverter:
 
     def test_record_unresolved_is_exposed_by_property(self):
         converter = MarkdownConverter(lang="zh", use_persistent_cache=False)
-        converter._record_unresolved("Trade uses")
+        converter._wikitext_pipeline._record_unresolved("Trade uses")
         assert converter.unresolved_templates == frozenset({"Trade uses"})
 
     def test_html_page_uses_rendered_markup_renderer(self):
@@ -46,10 +47,34 @@ class TestMarkdownConverter:
             title="鐵錠", content='<div class="mw-parser-output">…</div>', source="html"
         )
         with patch(
-            "minecraft_wiki_mdifier.pandoc_trimmer.html_to_markdown", return_value="# 鐵錠\n"
+            "minecraft_wiki_mdifier.rendering.html_pipeline.html_to_markdown",
+            return_value="# 鐵錠\n",
         ) as render_html:
             assert converter.convert_wiki(page) == "# 鐵錠\n"
-        render_html.assert_called_once_with(page.content, "zh", converter.expander)
+        render_html.assert_called_once_with(page.content, "zh", converter.html_parser)
+
+    def test_explicit_document_kind_selects_html_pipeline(self):
+        converter = MarkdownConverter(lang="zh", use_persistent_cache=False)
+        page = WikiPage(
+            title="鐵錠",
+            content="<div>…</div>",
+            source="html",
+            origin=DocumentOrigin.OFFICIAL_VARIANT,
+        )
+        assert page.kind is DocumentKind.RENDERED_HTML
+        sentinel = RenderOutput(markdown="# 鐵錠\n")
+        converter._html_pipeline.render = MagicMock(return_value=sentinel)
+        output = converter.render_document(page)
+        assert output is sentinel
+        called_page, options = converter._html_pipeline.render.call_args.args
+        assert called_page is page
+        assert options.lang == "zh"
+
+    def test_legacy_source_infers_document_kind(self):
+        assert WikiPage("X", "x", "api").kind is DocumentKind.WIKITEXT
+        fallback = WikiPage("X", "<div>…</div>", "html")
+        assert fallback.kind is DocumentKind.RENDERED_HTML
+        assert fallback.origin is DocumentOrigin.HTML_FALLBACK
 
 
 class TestCancelThreadSafety:

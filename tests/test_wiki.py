@@ -211,6 +211,8 @@ class TestRenderedVariants:
         )
         page = WikiFetcher("zh", variant="zh-tw").fetch("铁锭")
         assert page.source == "html"
+        assert page.origin.value == "official_variant"
+        assert page.kind.value == "rendered_html"
         assert page.title == "鐵錠"
         assert page.content == html
         params = mock_instance.get.call_args.kwargs["params"]

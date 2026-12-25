@@ -2,7 +2,18 @@
 
 from unittest.mock import MagicMock
 
-from minecraft_wiki_mdifier.pandoc_trimmer import (
+from minecraft_wiki_mdifier.pandoc_trimmer import wikitext_to_format
+from minecraft_wiki_mdifier.rendering.html_page import html_to_markdown
+from minecraft_wiki_mdifier.rendering.markdown_utils import (
+    rewrite_wiki_urls as _rewrite_wiki_urls,
+)
+from minecraft_wiki_mdifier.rendering.markdown_utils import (
+    strip_mediawiki_syntax as _strip_mediawiki_syntax,
+)
+from minecraft_wiki_mdifier.rendering.template_context import (
+    wrap_template as _wrap_template,
+)
+from minecraft_wiki_mdifier.rendering.template_renderers import (
     FORMAT_RENDERERS,
     TEMPLATE_RENDERERS,
     _build_col_defs,
@@ -18,11 +29,6 @@ from minecraft_wiki_mdifier.pandoc_trimmer import (
     _render_table_grid,
     _render_template_table,
     _render_template_to_markdown,
-    _rewrite_wiki_urls,
-    _strip_mediawiki_syntax,
-    _wrap_template,
-    html_to_markdown,
-    wikitext_to_format,
 )
 
 
@@ -753,14 +759,14 @@ class TestRenderedVariantHtml:
             '<span class="mcui outside"><span>placeholder</span></span>'
             "</div>"
         )
-        expander = MagicMock()
-        expander._parse_mcui.side_effect = ["[鐵錠|鐵錠|鐵錠] -> 鐵錠", "[A|B] -> C"]
-        expander._parse_table.return_value = [
+        parser = MagicMock()
+        parser.parse_mcui.side_effect = ["[鐵錠|鐵錠|鐵錠] -> 鐵錠", "[A|B] -> C"]
+        parser.parse_table.return_value = [
             ["材料", "配方"],
             ["鐵錠", "[鐵錠│鐵錠│鐵錠] -> 鐵錠"],
         ]
 
-        result = html_to_markdown(html, "zh", expander)
+        result = html_to_markdown(html, "zh", parser)
 
         assert "## 取得" in result
         assert "可以透過**冶煉**[鐵礦](铁矿)獲得。" in result

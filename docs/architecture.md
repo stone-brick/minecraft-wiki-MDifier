@@ -7,30 +7,37 @@
 ```text
 标题或 URL
   → lib：语言解析（显式语言 > URL 语言 > 配置默认值只用于纯标题）
-  → WikiFetcher.fetch()：action=parse 获取 wikitext（redirects=1），失败可降级 HTML
-  → WikiPage：页面标题、内容、来源
-  → MarkdownConverter.convert_wiki()
-  → pandoc_trimmer.wikitext_to_format()
-      → pypandoc：mediawiki → commonmark_x+raw_attribute
-      → 识别 {=mediawiki} 模板块（行内模板单独处理）
-      → TemplateExpander.expand(template_call, page_title)：只读 POST action=parse
-      → 渲染分发：模板名专用渲染器 > format 渲染器 > 通用转换
+  → WikiFetcher.fetch()：按 variant 取得文档
+      ├─ zh-cn / en / ja：wikitext（失败可降级 HTML）
+      └─ zh-tw / zh-hk 等：官方按 variant 渲染的整页 HTML
+  → WikiPage(document)
+      origin = API_WIKITEXT | OFFICIAL_VARIANT | HTML_FALLBACK
+      kind   = WIKITEXT | RENDERED_HTML
+  → MarkdownConverter.render_document()：只按 page.kind 选择 pipeline
+      ├─ WikitextPipeline.render()
+      │    → pandoc_trimmer.wikitext_to_format()
+      │    → pypandoc → 模板块/行内模板替换 → TemplateExpander.expand()
+      │    → rendering.template_renderers 分发专用渲染器
+      └─ RenderedHtmlPipeline.render()
+           → rendering.html_page.html_to_markdown()
+           → rendering.html_extraction.TemplateHtmlParser（mcui/表格）
+           → 清洗噪声 → Markdown
   → Markdown
 ```
 
 - `wikitext_to_format` 接受可选的 `marker_open`/`marker_close`（`{name}` 占位符）和 `on_unresolved` 回调；默认块级标记是 `:::{name}`，两参数均为空时禁用标记。标记设置通过线程安全的 contextvar 传给所有渲染器；行内 raw inline 永远不加块标记、返回纯内联文本。Pandoc 把行内模板提升为列表项内的 fenced raw block 时，`_is_embedded_raw_block` 根据 fence 同一行前后的非空容器内容识别内嵌上下文，也按内联渲染；真正独占一行的块仍保留标记，不依赖模板名白名单。
-- `TemplateExpander._parse_expanded_html` 以完整 parser output 为解析/渲染根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
+- `rendering.html_extraction.TemplateHtmlParser` 是纯 HTML 提取器，无网络、缓存或线程状态；`TemplateExpander` 只负责请求、缓存与 single-flight，展开后调用解析器。解析以完整 parser output 为根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
 - 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。
 - `mcui` 有专用 `_render_mcui`，把结构化网格文本放进 fenced `text` 代码块；`_parse_grid_input` 忽略隐藏的 `searchaux` 间隔，只计 `invslot`，不会再把 3 列变成 6 列。
 - mcui 物品标题从 DOM 来源分流：`data-minetip-title` 明确标记的字段解析为带颜色标签的标题；旧式合并的 `title` 仅在包含可信 `&/` 分隔结构时取标题行并保留样式；普通 `<a title>`、纯文本和没有结构标记的 title 永远不猜测 `&`，因此 `R&D`、`AT&T` 与 URL 不会被误改。
-- URL 相对目标通过 `_rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
-- `_replace_mediawiki_blocks` 在单个模板展开/渲染异常或返回 `[[:Template:…]]` 时保留原始占位符，并通过回调把模板名记入当前 `MarkdownConverter._unresolved`；因此 `unresolved_templates`/`BatchConvertResult.unresolved` 可用于诊断，`failed` 只表示整页任务异常。
+- URL 相对目标通过 `rendering.markdown_utils.rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
+- `_replace_mediawiki_blocks` 在单个模板展开/渲染异常或返回 `[[:Template:…]]` 时保留原始占位符，并通过 `rendering.template_context.notify_unresolved` 把模板名记入当前 `WikitextPipeline`；因此 `unresolved_templates`/`BatchConvertResult.unresolved` 可用于诊断，`failed` 只表示整页任务异常。
 
 ### 中文地区变体
 
 - `zh-cn`（以及 `en`/`ja`）继续走 wikitext → Pandoc → 模板展开的默认路径。
-- `zh-tw`、`zh-hk` 等中文非默认变体走官方渲染 HTML 路径：`WikiFetcher.fetch()` 调用 `fetch_rendered_variant()`，请求 `action=parse&prop=text&variant=<variant>&redirects=1`，返回 `WikiPage(source="html")`。MediaWiki 在这一步统一转换正文、标题、链接标签与模板，避免 raw wikitext 未转换导致简体正文与繁体模板混杂。
-- `MarkdownConverter.convert_wiki()` 检测 `page.source == "html"`，转交 `pandoc_trimmer.html_to_markdown(html, lang, expander)`，不再把 HTML 当 wikitext 送进 Pandoc。该渲染器移除编辑控件、图标、导航框等噪声，复用 `TemplateExpander._parse_mcui` 保留配方文本，并输出 Markdown 表格/标题；表格内配方用全角 `│` 避免破坏列。官方页面链接标签已转换，但目标 URL 保留 Wiki 的规范简体标题路径。
+- `zh-tw`、`zh-hk` 等中文非默认变体走官方渲染 HTML 路径：`WikiFetcher.fetch()` 调用 `fetch_rendered_variant()`，请求 `action=parse&prop=text&variant=<variant>&redirects=1`，返回 `WikiPage(source="html", origin=OFFICIAL_VARIANT, kind=RENDERED_HTML)`。MediaWiki 在这一步统一转换正文、标题、链接标签与模板，避免 raw wikitext 未转换导致简体正文与繁体模板混杂。
+- `MarkdownConverter.render_document()` 按 `page.kind` 交给 `RenderedHtmlPipeline`，其 `rendering.html_page.html_to_markdown()` 接受纯 `TemplateHtmlParser`，不再依赖 Expander 实例或把 HTML 当 wikitext 送进 Pandoc。该渲染器移除编辑控件、图标、导航框等噪声，输出 Markdown 表格/标题；表格先展开 span 为矩形矩阵再渲染，表格内配方用全角 `│` 避免破坏列。官方页面链接标签已转换，但目标 URL 保留 Wiki 的规范简体标题路径。
 - 该 HTML 变体路径不经过模板缓存，`convert_detailed()` 的 `templates` 为空且 `source` 为 `html`；不产生模板标记或 `unresolved`。这是为避免混入未转换 wikitext 的有意取舍。
 
 ## 入口与模块
@@ -41,9 +48,17 @@
 | --- | --- |
 | `cli.py` | Click CLI 入口 `mdifier`，包含 convert、batch、search、cache、config 子命令 |
 | `lib.py` | 公共 API：`convert`、`convert_detailed`、`convert_many`、`search`；数据类；语言/URL 解析 |
-| `converter.py` | `MarkdownConverter`：持有模板缓存引用、标记配置、取消标志与未展开模板集合；传给渲染层的回调在锁内记录未展开模板 |
-| `pandoc_trimmer.py` | Pandoc 预处理、块/内联模板替换、渲染器注册与分发、脚注/URL 清理 |
-| `template_expander.py` | 展开模板并把 HTML 解析为 `html/text/class/format/table/template_name`；支持页面上下文、span 网格和 single-flight 缓存 |
+| `documents.py` | `DocumentKind`/`DocumentOrigin`、`RenderOptions`、`RenderOutput`；显式区分 wikitext、官方变体 HTML、降级 HTML |
+| `converter.py` | `MarkdownConverter` 兼容门面：组装 Expander、模板缓存和两条 pipeline；按 `page.kind` 分发 |
+| `pandoc_trimmer.py` | WikitextPipeline 的 Pandoc 预处理、块/内联模板占位符替换、unresolved 回调编排 |
+| `rendering/wikitext_pipeline.py` | wikitext pipeline：记录未展开模板并返回 `RenderOutput` |
+| `rendering/html_pipeline.py` | 渲染 HTML pipeline：调用 html_page，不读取模板缓存 |
+| `rendering/html_page.py` | 整页 MediaWiki HTML 清洗为 Markdown |
+| `rendering/html_extraction.py` | 无状态的模板 HTML 解析、表格矩阵、mcui、minetip 标题提取 |
+| `rendering/template_renderers.py` | 模板专用渲染器、格式分发与通用 HTML 模板输出 |
+| `rendering/template_context.py` | wikitext 模板渲染的 contextvar 标记/unresolved 上下文 |
+| `rendering/markdown_utils.py` | GFM 表格、Wiki URL 补全与 MediaWiki 残留清理 |
+| `template_expander.py` | 模板请求、缓存与 single-flight；调用纯 HTML 解析器 |
 | `wiki.py` | `LANG_CONFIG`、URL 解析、`WikiFetcher`；默认 wikitext、中文变体官方渲染 HTML、重定向解析、HTML 降级、opensearch 搜索（limit/timeout/异常包装） |
 | `cache.py` | 模板结果持久缓存：原时间戳 TTL、原子替换、合并写入、prune、统计 |
 | `config.py` | 按字段类型处理配置/环境变量、TOML 转义与原子保存 |
@@ -59,7 +74,7 @@
 - 键为 URL-safe Base64 编码的 `lang:variant:page_title:template_call`。`expand` 会把页面标题传入 API 的 `title=`；缺标题时用空上下文。`convert_many` 的每页调用都传 `WikiPage.title`。
 - `TemplateExpander` 在同一缓存锁下查询缓存/登记 in-flight `Future`。同一键并发只有 owner 发请求，其他线程等待同一结果；失败也会通知等待者。`get_used_cache()` 返回本实例命中/新增过的条目。
 - `MarkdownConverter(template_cache=..., use_persistent_cache=None)`：注入字典时默认只做内存共享、不写盘；未注入默认 `load_cache()`。显式 `use_persistent_cache=True/False` 可覆盖。`flush_cache()` 仅在启用持久化时写盘。
-- `convert()` 未传 `template_cache` 时使用模块级 `get_or_load_persistent_cache()` 并在末尾 flush；传入字典时不写盘。`convert_many()` 未传时使用同一单例并在整批末尾 save 一次；传入字典时不写盘。
+- `convert()` 未传 `template_cache` 时仅对 wikitext 文档使用模块级 `get_or_load_persistent_cache()` 并在末尾 flush；HTML 变体不加载也不 flush 模板缓存；传入字典时不写盘。`convert_many()` 未传时使用同一单例，只有批次中出现 wikitext 页面才在整批末尾 save；传入字典时不写盘。
 - `convert_detailed()` 使用持久缓存读取但 `use_persistent_cache=False`，只返回本页 `get_used_cache()`；不主动 flush。返回值的键仍是不透明缓存键，值是内部展开字典，不是按 `trade` 等语义名整理的数据契约。
 - 磁盘默认 `~/.cache/mdifier/templates.json`，目录可在导入 `cache` 前用 `MDIFFER_CACHE_DIR` 覆盖。`ts` 只存在磁盘原始条目中，`load_cache` 不把它返回给调用方。缓存时间从条目首次抓取起算，重写不清除旧条目时间；缺失/非法 ts 在 load、info、prune 一律视为过期。`save_cache` 合并磁盘上的新鲜条目，并通过同目录临时文件 + `os.replace` 原子替换。
 - 缓存的 load/save/prune/clear/info 都在同一目录 `templates.json.lock` 的排他文件锁内执行（Windows `msvcrt.locking`，POSIX `fcntl.flock`，进程内再用 `RLock` 串行化）；`save_cache` 的读盘→合并→替换是完整临界区，多进程并发新增不会互相覆盖。锁文件保留不删除，进程异常退出时由操作系统释放锁；进程退出或异常都不会遗留半截缓存 JSON。

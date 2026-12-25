@@ -1,12 +1,13 @@
-"""
-Markdown 转换器
+"""Markdown 转换门面：组装依赖，并按文档类型选择渲染 pipeline。"""
 
-Wikitext → pypandoc 预处理 → 模板展开 → 渲染
-"""
+from __future__ import annotations
 
 import threading
 
-from minecraft_wiki_mdifier import pandoc_trimmer
+from minecraft_wiki_mdifier.documents import DocumentKind, RenderOptions, RenderOutput
+from minecraft_wiki_mdifier.rendering.html_extraction import TemplateHtmlParser
+from minecraft_wiki_mdifier.rendering.html_pipeline import RenderedHtmlPipeline
+from minecraft_wiki_mdifier.rendering.wikitext_pipeline import WikitextPipeline
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 from minecraft_wiki_mdifier.wiki import WikiPage
 
@@ -15,7 +16,7 @@ DEFAULT_MARKER_CLOSE = "\n:::\n"
 
 
 class MarkdownConverter:
-    """Markdown 转换器（精简包装器）"""
+    """协调模板服务、缓存与两条渲染 pipeline；不包含具体解析规则。"""
 
     def __init__(
         self,
@@ -32,7 +33,6 @@ class MarkdownConverter:
             # 调用方注入字典时默认只做内存共享，不覆盖磁盘缓存。
             use_persistent_cache = template_cache is None
         self._use_persistent_cache = use_persistent_cache
-        # 跨页共享的模板缓存（外部注入实现多批次共享）
         if template_cache is not None:
             self._template_cache = template_cache
         elif use_persistent_cache:
@@ -42,18 +42,19 @@ class MarkdownConverter:
         else:
             self._template_cache = {}
         self._cache_lock = threading.Lock()
-        # 未展开的模板名（驼峰映射缺失或模板不存在）
-        self._unresolved: set[str] = set()
-        self._unresolved_lock = threading.Lock()
-        # 取消标志（convert_many 检查）
         self._cancelled = False
         self._cancel_lock = threading.Lock()
+
+        self.html_parser = TemplateHtmlParser()
         self.expander = TemplateExpander(
             lang=lang,
             variant=variant,
             template_cache=self._template_cache,
             cache_lock=self._cache_lock,
+            parser=self.html_parser,
         )
+        self._wikitext_pipeline = WikitextPipeline(self.expander)
+        self._html_pipeline = RenderedHtmlPipeline(self.html_parser)
 
     def cancel(self) -> None:
         """请求取消批量转换（仅 convert_many 有效）"""
@@ -62,12 +63,7 @@ class MarkdownConverter:
 
     @property
     def unresolved_templates(self) -> frozenset[str]:
-        with self._unresolved_lock:
-            return frozenset(self._unresolved)
-
-    def _record_unresolved(self, name: str) -> None:
-        with self._unresolved_lock:
-            self._unresolved.add(name)
+        return self._wikitext_pipeline.unresolved_templates
 
     def is_cancelled(self) -> bool:
         with self._cancel_lock:
@@ -81,19 +77,21 @@ class MarkdownConverter:
         with self._cache_lock:
             save_cache(self._template_cache)
 
-    def convert_wiki(self, page: WikiPage) -> str:
-        if page.source == "html":
-            return pandoc_trimmer.html_to_markdown(page.content, self.lang, self.expander)
-        return self._convert_wikitext(page.content, page.title)
-
-    def _convert_wikitext(self, wikitext: str, title: str) -> str:
-        return pandoc_trimmer.wikitext_to_format(
-            wikitext,
-            self.expander,
-            title,
-            "commonmark_x",
-            self.lang,
+    def _options(self) -> RenderOptions:
+        return RenderOptions(
+            lang=self.lang,
+            variant=self.variant,
             marker_open=self.template_marker_open,
             marker_close=self.template_marker_close,
-            on_unresolved=self._record_unresolved,
         )
+
+    def render_document(self, page: WikiPage) -> RenderOutput:
+        pipeline = (
+            self._html_pipeline
+            if page.kind is DocumentKind.RENDERED_HTML
+            else self._wikitext_pipeline
+        )
+        return pipeline.render(page, self._options())
+
+    def convert_wiki(self, page: WikiPage) -> str:
+        return self.render_document(page).markdown

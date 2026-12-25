@@ -233,3 +233,19 @@ class TestBatchFailureAndIsolation:
             assert MockConverter.call_args.kwargs["template_cache"] is shared
             assert MockConverter.call_args.kwargs["use_persistent_cache"] is False
             MockConverter.return_value.flush_cache.assert_not_called()
+
+    def test_html_variant_does_not_load_or_flush_template_cache(self):
+        from minecraft_wiki_mdifier import lib as lib_mod
+        from minecraft_wiki_mdifier.documents import DocumentOrigin
+
+        page = WikiPage("鐵錠", "<div>…</div>", "html", origin=DocumentOrigin.OFFICIAL_VARIANT)
+        with (
+            patch.object(lib_mod, "_resolve_and_fetch", return_value=(page, "zh")),
+            patch.object(lib_mod, "get_or_load_persistent_cache") as mock_load,
+            patch.object(lib_mod, "MarkdownConverter") as MockConverter,
+        ):
+            MockConverter.return_value.convert_wiki.return_value = "markdown"
+            assert lib_mod.convert("铁锭", lang="zh", variant="zh-tw") == "markdown"
+            mock_load.assert_not_called()
+            assert MockConverter.call_args.kwargs["use_persistent_cache"] is False
+            MockConverter.return_value.flush_cache.assert_not_called()

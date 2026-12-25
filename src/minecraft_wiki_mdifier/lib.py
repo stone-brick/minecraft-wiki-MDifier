@@ -13,6 +13,7 @@ from minecraft_wiki_mdifier._validators import validate_lang
 from minecraft_wiki_mdifier.cache import get_or_load_persistent_cache, save_cache
 from minecraft_wiki_mdifier.config import load_config
 from minecraft_wiki_mdifier.converter import MarkdownConverter
+from minecraft_wiki_mdifier.documents import DocumentKind
 from minecraft_wiki_mdifier.exceptions import InvalidInputError
 from minecraft_wiki_mdifier.wiki import WikiFetcher, WikiPage, parse_url
 
@@ -79,8 +80,11 @@ def convert(
     """
     resolved_variant = variant if variant is not None else _config.get("variant")
     page, resolved_lang = _resolve_and_fetch(title_or_url, lang, resolved_variant)
-    use_persistent = template_cache is None
-    cache = get_or_load_persistent_cache() if use_persistent else template_cache
+    use_persistent = template_cache is None and page.kind is DocumentKind.WIKITEXT
+    if use_persistent:
+        cache = get_or_load_persistent_cache()
+    else:
+        cache = template_cache if template_cache is not None else {}
     converter = MarkdownConverter(
         lang=resolved_lang,
         variant=resolved_variant,
@@ -235,6 +239,7 @@ def convert_many(
     final_results: list[ConvertResult | None] = [None] * len(items)
     final_failed: list[tuple[str, str]] = []
     all_unresolved: dict[str, int] = {}  # {模板名: 首次出现索引}
+    used_template_cache = False
     done_counter = count(1)
 
     for group_lang, group in by_lang.items():
@@ -246,6 +251,9 @@ def convert_many(
 
         # 跨页并发抓取
         pages = fetcher.fetch_many(titles, max_workers=resolved_workers)
+        used_template_cache = used_template_cache or any(
+            isinstance(page, WikiPage) and page.kind is DocumentKind.WIKITEXT for page in pages
+        )
 
         # 跨页并发转换（每页 1 线程，模板展开内部有 10 workers）
         with ThreadPoolExecutor(max_workers=2) as ex:
@@ -274,7 +282,7 @@ def convert_many(
                 all_unresolved[tmpl] = 0
 
     # 批量结束只 flush 一次（用户没传 cache 时）
-    if template_cache is None:
+    if template_cache is None and used_template_cache:
         save_cache(cache)
 
     return BatchConvertResult(

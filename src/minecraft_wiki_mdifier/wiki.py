@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 
 from minecraft_wiki_mdifier._session import create_session
 from minecraft_wiki_mdifier._validators import validate_lang
+from minecraft_wiki_mdifier.documents import DocumentKind, DocumentOrigin
 from minecraft_wiki_mdifier.exceptions import (
     InvalidInputError,
     NetworkError,
@@ -63,6 +64,24 @@ class WikiPage:
     title: str
     content: str  # 解析后的wikitext或HTML
     source: str  # "api" 或 "html"
+    origin: DocumentOrigin | None = None
+
+    def __post_init__(self) -> None:
+        if self.origin is None:
+            # 兼容手工构造的旧调用方；内部抓取方法都会显式填 origin。
+            self.origin = (
+                DocumentOrigin.API_WIKITEXT
+                if self.source == "api"
+                else DocumentOrigin.HTML_FALLBACK
+            )
+
+    @property
+    def kind(self) -> DocumentKind:
+        return (
+            DocumentKind.WIKITEXT
+            if self.origin is DocumentOrigin.API_WIKITEXT
+            else DocumentKind.RENDERED_HTML
+        )
 
 
 class WikiFetcher:
@@ -164,7 +183,12 @@ class WikiFetcher:
         page_title = parse_result.get("title", title)
         wikitext = parse_result.get("wikitext", {}).get("*", "")
 
-        return WikiPage(title=page_title, content=wikitext, source="api")
+        return WikiPage(
+            title=page_title,
+            content=wikitext,
+            source="api",
+            origin=DocumentOrigin.API_WIKITEXT,
+        )
 
     def fetch_via_html(self, title: str) -> WikiPage:
         """
@@ -216,7 +240,12 @@ class WikiFetcher:
 
         html_content = str(content_div)
 
-        return WikiPage(title=page_title, content=html_content, source="html")
+        return WikiPage(
+            title=page_title,
+            content=html_content,
+            source="html",
+            origin=DocumentOrigin.HTML_FALLBACK,
+        )
 
     def fetch_rendered_variant(self, title: str, variant: str | None = None) -> WikiPage:
         """从 MediaWiki 已渲染 HTML 获取完整 variant 转换结果。
@@ -262,6 +291,7 @@ class WikiFetcher:
             title=parse_result.get("title", title),
             content=html,
             source="html",
+            origin=DocumentOrigin.OFFICIAL_VARIANT,
         )
 
     def fetch(self, title: str) -> WikiPage:

@@ -35,7 +35,7 @@ pre-commit run --all-files
 
 ## 修改时注意
 
-- 转换链路是 `WikiFetcher → MarkdownConverter → pandoc_trimmer → TemplateExpander`；旧版 `parser.py` 已移除，模板解析与页面上下文相关逻辑在 `template_expander.py`。
-- 模板统一通过 `TemplateExpander` 经 `action=parse` 展开，并复用其缓存；不要在渲染器中另建抓取或缓存路径。
+- 转换链路是 `WikiFetcher → WikiPage(kind/origin) → MarkdownConverter → WikitextPipeline | RenderedHtmlPipeline`；旧版 `parser.py` 已移除。wikitext 走 `pandoc_trimmer → TemplateExpander → rendering.template_renderers`，中文非默认变体走 `rendering.html_page → rendering.html_extraction`。
+- 模板统一通过 `TemplateExpander` 经 `action=parse` 展开并复用缓存；HTML 提取在 `rendering/html_extraction.py`，不得在渲染器中另建抓取或缓存路径。新增来源先明确 `DocumentKind`/`DocumentOrigin` 并增加 pipeline，新增模板渲染器放入 `rendering/template_renderers.py`。
 - 用户可见的命令、参数和行为变化同步更新各语言 README 与 [CHANGELOG](CHANGELOG.md)；内部机制变化同步更新 `docs/architecture.md` 或对应专题文档。
 - 项目级代理说明统一维护在本文件，不新增工具专用的配置目录。
