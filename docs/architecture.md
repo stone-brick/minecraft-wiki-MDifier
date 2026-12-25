@@ -54,7 +54,8 @@
 - `MarkdownConverter(template_cache=..., use_persistent_cache=None)`：注入字典时默认只做内存共享、不写盘；未注入默认 `load_cache()`。显式 `use_persistent_cache=True/False` 可覆盖。`flush_cache()` 仅在启用持久化时写盘。
 - `convert()` 未传 `template_cache` 时使用模块级 `get_or_load_persistent_cache()` 并在末尾 flush；传入字典时不写盘。`convert_many()` 未传时使用同一单例并在整批末尾 save 一次；传入字典时不写盘。
 - `convert_detailed()` 使用持久缓存读取但 `use_persistent_cache=False`，只返回本页 `get_used_cache()`；不主动 flush。返回值的键仍是不透明缓存键，值是内部展开字典，不是按 `trade` 等语义名整理的数据契约。
-- 磁盘默认 `~/.cache/mdifier/templates.json`，目录可在导入 `cache` 前用 `MDIFFER_CACHE_DIR` 覆盖。`ts` 只存在磁盘原始条目中，`load_cache` 不把它返回给调用方。缓存时间从条目首次抓取起算，重写不清除旧条目时间；缺失/非法 ts 在 load、info、prune 一律视为过期。`save_cache` 合并磁盘上的新鲜条目，并通过同目录临时文件 + `os.replace` 原子替换；并发进程最后写入仍可能覆盖期间新增项，当前只保证不会读到半截文件。
+- 磁盘默认 `~/.cache/mdifier/templates.json`，目录可在导入 `cache` 前用 `MDIFFER_CACHE_DIR` 覆盖。`ts` 只存在磁盘原始条目中，`load_cache` 不把它返回给调用方。缓存时间从条目首次抓取起算，重写不清除旧条目时间；缺失/非法 ts 在 load、info、prune 一律视为过期。`save_cache` 合并磁盘上的新鲜条目，并通过同目录临时文件 + `os.replace` 原子替换。
+- 缓存的 load/save/prune/clear/info 都在同一目录 `templates.json.lock` 的排他文件锁内执行（Windows `msvcrt.locking`，POSIX `fcntl.flock`，进程内再用 `RLock` 串行化）；`save_cache` 的读盘→合并→替换是完整临界区，多进程并发新增不会互相覆盖。锁文件保留不删除，进程异常退出时由操作系统释放锁；进程退出或异常都不会遗留半截缓存 JSON。
 
 ## 批量与并发
 

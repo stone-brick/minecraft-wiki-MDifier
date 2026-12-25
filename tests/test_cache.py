@@ -1,7 +1,12 @@
 """测试 cache 模块"""
 
 import json
+import os
+import subprocess
+import sys
+import threading
 import time
+from pathlib import Path
 
 from minecraft_wiki_mdifier.cache import (
     CACHE_TTL,
@@ -121,3 +126,90 @@ class TestCache:
         raw = json.loads((cache_dir / "templates.json").read_text(encoding="utf-8"))
         assert set(raw) == {"other", "mine"}
         assert isinstance(raw["mine"]["ts"], float)
+
+
+def _subprocess_env(monkeypatch, cache_dir):
+    monkeypatch.setenv("MDIFFER_CACHE_DIR", str(cache_dir))
+    repo_src = str(Path(__file__).resolve().parents[1] / "src")
+    old_pythonpath = os.environ.get("PYTHONPATH")
+    monkeypatch.setenv(
+        "PYTHONPATH", repo_src + (os.pathsep + old_pythonpath if old_pythonpath else "")
+    )
+    return os.environ.copy()
+
+
+def test_save_waits_for_cross_process_lock(cache_dir, monkeypatch):
+    """子进程持锁时，本进程 save 必须阻塞，释放后两边的条目都要保留。"""
+    holder_code = "\n".join(
+        [
+            "import sys",
+            "from minecraft_wiki_mdifier.cache import _cache_file_lock, save_cache",
+            "with _cache_file_lock():",
+            "    print('locked', flush=True)",
+            "    sys.stdin.readline()",
+            "save_cache({'child': {'text': 'from child'}})",
+        ]
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-c", holder_code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=_subprocess_env(monkeypatch, cache_dir),
+    )
+    try:
+        assert proc.stdout.readline().strip() == "locked"
+        completed = threading.Event()
+
+        def save_from_parent():
+            save_cache({"parent": {"text": "from parent"}})
+            completed.set()
+
+        thread = threading.Thread(target=save_from_parent)
+        thread.start()
+        assert completed.wait(0.3) is False
+        proc.stdin.write("\n")
+        proc.stdin.flush()
+        _, stderr = proc.communicate(timeout=20)
+        assert proc.returncode == 0, stderr
+        thread.join(timeout=10)
+        assert completed.is_set()
+        raw = json.loads((cache_dir / "templates.json").read_text(encoding="utf-8"))
+        assert {"child", "parent"} <= set(raw)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_concurrent_process_saves_keep_every_entry(cache_dir, monkeypatch):
+    """多个独立进程并发做读盘→合并→替换，不应丢失任何新增条目。"""
+    worker_code = "\n".join(
+        [
+            "import sys",
+            "from minecraft_wiki_mdifier.cache import save_cache",
+            "worker = sys.argv[1]",
+            "for index in range(8):",
+            "    save_cache({f'{worker}-{index}': {'text': str(index)}})",
+        ]
+    )
+    env = _subprocess_env(monkeypatch, cache_dir)
+    processes = [
+        subprocess.Popen(
+            [sys.executable, "-B", "-c", worker_code, str(worker)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for worker in range(4)
+    ]
+    failures = []
+    for proc in processes:
+        _, stderr = proc.communicate(timeout=60)
+        if proc.returncode != 0:
+            failures.append(stderr)
+    assert failures == []
+    assert set(load_cache()) == {f"{worker}-{index}" for worker in range(4) for index in range(8)}
+    assert (cache_dir / "templates.json.lock").exists()

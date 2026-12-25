@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - `tqdm` 移入运行时依赖，普通安装的批量转换默认获得进度条；批处理在成功或异常结束时显式关闭进度条。
+- 缓存 load/save/prune/clear/info 增加跨进程排他文件锁，`save_cache` 的读盘、合并与原子替换在同一临界区内，避免并发新增条目互相覆盖。
 
 ### Removed
 

@@ -10,7 +10,10 @@
 import json
 import os
 import tempfile
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC
 from pathlib import Path
 
@@ -24,6 +27,7 @@ CACHE_TTL = 7 * 24 * 3600
 
 # 模块级单例：跨 lang 复用同一份持久化缓存，只在首次使用时懒加载
 _SHARED_PERSISTENT_CACHE: dict | None = None
+_THREAD_LOCK = threading.RLock()
 
 
 def get_or_load_persistent_cache() -> dict:
@@ -48,8 +52,64 @@ def _entry_is_fresh(entry: object, now: float) -> bool:
     return isinstance(ts, (int, float)) and not isinstance(ts, bool) and now - ts < CACHE_TTL
 
 
+@contextmanager
+def _cache_file_lock() -> Iterator[None]:
+    """同一缓存目录的跨线程、跨进程排他锁。
+
+    锁放在独立的 ``templates.json.lock``；缓存本体通过 os.replace 原子替换，
+    不能直接锁会被替换的文件。锁文件不删除，避免 unlink/create 竞态。
+    """
+    with _THREAD_LOCK:
+        lock_path = CACHE_FILE.with_name(f"{CACHE_FILE.name}.lock")
+        handle = None
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            handle = os.fdopen(fd, "r+b")
+            if os.fstat(fd).st_size == 0:
+                handle.write(b"\0")
+                handle.flush()
+            if os.name == "nt":
+                import errno
+                import msvcrt
+
+                while True:
+                    handle.seek(0)
+                    try:
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                            raise
+                        time.sleep(0.05)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exc:
+            if handle is not None:
+                handle.close()
+            raise CacheError(f"缓存加锁失败 ({lock_path}): {exc}") from exc
+
+        try:
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                handle.close()
+
+
 def _read_cache_file() -> dict:
-    """读取原始带 ts 的磁盘缓存，损坏文件按空缓存处理。"""
+    """读取原始带 ts 的磁盘缓存；调用方必须持有缓存文件锁。"""
     if not CACHE_FILE.exists():
         return {}
     try:
@@ -60,7 +120,7 @@ def _read_cache_file() -> dict:
 
 
 def _write_cache_file(data: dict) -> None:
-    """原子替换缓存文件，避免中断或并发读取看到半截 JSON。"""
+    """原子替换缓存文件；调用方必须持有缓存文件锁。"""
     tmp_path: str | None = None
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -84,12 +144,13 @@ def load_cache() -> dict:
         {cache_key: {name, class, text, html, format, table}}
         ts 只作为磁盘元数据保存，不返回给调用方。
     """
-    now = time.time()
-    return {
-        key: {name: value for name, value in entry.items() if name != "ts"}
-        for key, entry in _read_cache_file().items()
-        if _entry_is_fresh(entry, now)
-    }
+    with _cache_file_lock():
+        now = time.time()
+        return {
+            key: {name: value for name, value in entry.items() if name != "ts"}
+            for key, entry in _read_cache_file().items()
+            if _entry_is_fresh(entry, now)
+        }
 
 
 def save_cache(cache: dict) -> None:
@@ -98,23 +159,24 @@ def save_cache(cache: dict) -> None:
     Args:
         cache: 模板缓存 dict（值中不要求也不应携带 ts）
     """
-    existing = _read_cache_file()
-    now = time.time()
-    # 合并其他进程在此期间写入的未过期条目；已有条目保留原始抓取时间，
-    # 只有新加入的条目才写入当前 ts，避免整个缓存 TTL 滑动续期。
-    merged = {key: entry for key, entry in existing.items() if _entry_is_fresh(entry, now)}
-    for key, value in cache.items():
-        if not isinstance(value, dict):
-            continue
-        previous = existing.get(key)
-        ts = previous.get("ts") if isinstance(previous, dict) else None
-        if not isinstance(ts, (int, float)) or isinstance(ts, bool):
-            ts = now
-        merged[key] = {
-            **{name: item for name, item in value.items() if name != "ts"},
-            "ts": ts,
-        }
-    _write_cache_file(merged)
+    with _cache_file_lock():
+        existing = _read_cache_file()
+        now = time.time()
+        # 临界区内读盘→合并→原子替换；其他进程的写入已由文件锁串行化，
+        # 不会在合并后丢条目。已有条目保留原始 ts，只有新条目取当前时间。
+        merged = {key: entry for key, entry in existing.items() if _entry_is_fresh(entry, now)}
+        for key, value in cache.items():
+            if not isinstance(value, dict):
+                continue
+            previous = existing.get(key)
+            ts = previous.get("ts") if isinstance(previous, dict) else None
+            if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+                ts = now
+            merged[key] = {
+                **{name: item for name, item in value.items() if name != "ts"},
+                "ts": ts,
+            }
+        _write_cache_file(merged)
 
 
 def clear_cache() -> bool:
@@ -123,23 +185,31 @@ def clear_cache() -> bool:
     Returns:
         True 如果文件存在并被删除；False 如果缓存不存在
     """
-    if CACHE_FILE.exists():
-        CACHE_FILE.unlink()
-        return True
-    return False
+    with _cache_file_lock():
+        if CACHE_FILE.exists():
+            CACHE_FILE.unlink()
+            return True
+        return False
 
 
 def prune_cache() -> tuple[int, int]:
     """移除过期条目，返回 (removed, remaining)。"""
-    raw = _read_cache_file()
-    now = time.time()
-    fresh = {key: entry for key, entry in raw.items() if _entry_is_fresh(entry, now)}
-    if len(fresh) != len(raw):
-        _write_cache_file(fresh)
-    return len(raw) - len(fresh), len(fresh)
+    with _cache_file_lock():
+        raw = _read_cache_file()
+        now = time.time()
+        fresh = {key: entry for key, entry in raw.items() if _entry_is_fresh(entry, now)}
+        if len(fresh) != len(raw):
+            _write_cache_file(fresh)
+        return len(raw) - len(fresh), len(fresh)
 
 
 def cache_info() -> dict:
+    """在跨进程锁内读取一致的缓存统计。"""
+    with _cache_file_lock():
+        return _cache_info_unlocked()
+
+
+def _cache_info_unlocked() -> dict:
     """返回缓存统计信息。
 
     Returns:

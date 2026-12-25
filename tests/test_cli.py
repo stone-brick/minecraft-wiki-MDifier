@@ -193,21 +193,27 @@ class TestCacheCommand:
             result = runner.invoke(main, ["cache", "clear", "-y"])
             assert result.exit_code == 0
 
-    def test_cache_prune(self):
-        """cache prune 保留未过期条目"""
-        with (
-            patch("minecraft_wiki_mdifier.cache.cache_info") as mock_info,
-            patch("minecraft_wiki_mdifier.cache.CACHE_FILE") as mock_cache_file,
-        ):
-            mock_info.return_value = {
-                "exists": True,
-                "entries": 10,
-                "expired_entries": 3,
-            }
-            mock_cache_file.read_text.return_value = '{"key": {"ts": 9999999999}}'
-            runner = CliRunner()
-            result = runner.invoke(main, ["cache", "prune"])
-            assert result.exit_code == 0
+    def test_cache_prune(self, cache_dir):
+        """cache prune 真正写回只剩未过期条目。"""
+        import time
+
+        from minecraft_wiki_mdifier.cache import CACHE_TTL
+
+        now = time.time()
+        path = cache_dir / "templates.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "fresh": {"text": "keep", "ts": now},
+                    "old": {"text": "drop", "ts": now - CACHE_TTL - 1},
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = CliRunner().invoke(main, ["cache", "prune"])
+        assert result.exit_code == 0
+        left = json.loads(path.read_text(encoding="utf-8"))
+        assert set(left) == {"fresh"}
 
 
 class TestCLIErrorHandling:

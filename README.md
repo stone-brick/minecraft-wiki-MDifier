@@ -334,6 +334,7 @@ assert f.clean("R&D") == "R&D"
 - **位置**：`~/.cache/mdifier/templates.json`
 - **TTL**：7 天
 - **共享**：跨进程、跨运行；注入的 `template_cache` 字典不写盘
+- **并发安全**：load/save/prune/clear/info 通过缓存目录的 `templates.json.lock` 跨进程串行化，`save_cache` 的读盘合并不会因并发丢条目
 - **TTL**：从条目首次抓取时间起 7 天；写入不会重置旧条目时间戳，加载、`cache info` 与 `prune` 对缺失时间戳统一视为过期
 
 Python API：

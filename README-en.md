@@ -356,6 +356,7 @@ All templates are expanded via `action=parse`, cached for reuse.
 - **Location**: `~/.cache/mdifier/templates.json`
 - **TTL**: 7 days
 - **Shared**: Cross-process, cross-run
+- **Concurrency-safe**: load/save/prune/clear/info serialize across processes using `templates.json.lock` in the cache directory; concurrent `save_cache` merges do not lose entries
 - **Speedup**: First run ~6s, second ~1s (**5.4x**)
 
 Python API:

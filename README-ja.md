@@ -350,6 +350,7 @@ assert f.clean("R&D") == "R&D"
 - **場所**: `~/.cache/mdifier/templates.json`
 - **TTL**: 7 日間
 - **共有**: プロセス間、実行間
+- **並行安全**: load/save/prune/clear/info はキャッシュディレクトリの `templates.json.lock` でプロセス間排他し、`save_cache` の読み込み・マージが競合してもエントリを失わない
 - **高速化**: 初回約 6 秒、2 回目約 1 秒（**5.4x**）
 
 Python API：
