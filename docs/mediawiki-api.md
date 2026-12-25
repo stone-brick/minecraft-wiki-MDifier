@@ -39,7 +39,7 @@ https://ja.minecraft.wiki/api.php?action=help&modules=<action>
 
 ## 语言与 variant
 
-`wiki.LANG_CONFIG` 定义 API 地址和默认 `variant`。项目把 `variant` 透传给模板展开请求，因此不同中文变体可展开为不同文本。
+`wiki.LANG_CONFIG` 定义 API 地址和默认 `variant`。raw wikitext 不经过 LanguageConverter（同一页对任何 variant 都返回同一份源码），只有解析后的 HTML 才会转换。因此默认 `zh-cn` 路径把 variant 透传给模板展开请求；`zh-tw`/`zh-hk` 等中文非默认变体由 `WikiFetcher.fetch_rendered_variant` 使用 `action=parse&prop=text&variant=<variant>&redirects=1` 获取官方已转换的整页 HTML，再由 HTML→Markdown 路径渲染，避免正文未转换而模板已转换的混杂。
 
 | Wiki | 代码中的默认 variant | 有实际意义的变体 |
 | --- | --- | --- |
@@ -52,5 +52,5 @@ https://ja.minecraft.wiki/api.php?action=help&modules=<action>
 ## 请求约定
 
 - `_session.create_session()` 统一设置 User-Agent，显式允许只读 POST，并对 GET/POST 的 429、500、502、503、504 重试最多 3 次（指数退避，实际等待受 urllib3/Retry-After 影响）。模板展开、英文标题 query 和搜索均走该 session；模板展开还检查最终 HTTP 状态和 API error。
-- 页面查询和模板展开是不同的 `parse` 请求：前者带 `redirects=1` 并返回目标页 wikitext，后者通过 `text` 与页面 `title` 上下文返回展开后的 HTML。解析器缓存键包含语言、variant、页面标题与模板调用。
+- 默认路径的页面查询（`prop=wikitext`）和模板展开（`prop=text`）是不同的 `parse` 请求：前者带 `redirects=1`，后者通过 `text` 与页面 `title` 上下文返回展开后的 HTML。解析器缓存键包含语言、variant、页面标题与模板调用。中文非默认变体的整页查询使用 `prop=text&variant=...`，结果直接作为 variant 渲染路径的 HTML 来源。
 - 模板调用结果由 `TemplateExpander` 缓存；排查某个模板时先确认缓存是否命中，必要时用 `mdifier cache info` / `mdifier cache clear` 或隔离缓存目录复现。

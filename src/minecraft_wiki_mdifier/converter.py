@@ -82,6 +82,8 @@ class MarkdownConverter:
             save_cache(self._template_cache)
 
     def convert_wiki(self, page: WikiPage) -> str:
+        if page.source == "html":
+            return pandoc_trimmer.html_to_markdown(page.content, self.lang, self.expander)
         return self._convert_wikitext(page.content, page.title)
 
     def _convert_wikitext(self, wikitext: str, title: str) -> str:

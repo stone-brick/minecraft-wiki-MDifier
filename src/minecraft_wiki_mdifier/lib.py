@@ -30,7 +30,9 @@ class ConvertResult:
     templates: dict  # 提取的模板数据
 
 
-def _resolve_and_fetch(title_or_url: str, lang: str | None) -> tuple[WikiPage, str]:
+def _resolve_and_fetch(
+    title_or_url: str, lang: str | None, variant: str | None = None
+) -> tuple[WikiPage, str]:
     """共享的 lang 验证 + URL 解析 + fetch。返回 (page, resolved_lang)。"""
     if title_or_url.startswith("http"):
         parsed_lang, title = parse_url(title_or_url)
@@ -39,7 +41,7 @@ def _resolve_and_fetch(title_or_url: str, lang: str | None) -> tuple[WikiPage, s
         title = title_or_url
         resolved_lang = lang if lang is not None else _config.get("lang", "zh")
     validate_lang(resolved_lang)
-    fetcher = WikiFetcher(lang=resolved_lang)
+    fetcher = WikiFetcher(lang=resolved_lang, variant=variant)
     page = fetcher.fetch(title)
     return page, resolved_lang
 
@@ -76,7 +78,7 @@ def convert(
         >>> convert("铁锭", template_cache=shared)  # 共享
     """
     resolved_variant = variant if variant is not None else _config.get("variant")
-    page, resolved_lang = _resolve_and_fetch(title_or_url, lang)
+    page, resolved_lang = _resolve_and_fetch(title_or_url, lang, resolved_variant)
     use_persistent = template_cache is None
     cache = get_or_load_persistent_cache() if use_persistent else template_cache
     converter = MarkdownConverter(
@@ -115,7 +117,7 @@ def convert_detailed(
         >>> print(result.templates)
     """
     resolved_variant = variant if variant is not None else _config.get("variant")
-    page, resolved_lang = _resolve_and_fetch(title_or_url, lang)
+    page, resolved_lang = _resolve_and_fetch(title_or_url, lang, resolved_variant)
     converter = MarkdownConverter(
         lang=resolved_lang,
         variant=resolved_variant,
@@ -236,7 +238,7 @@ def convert_many(
     done_counter = count(1)
 
     for group_lang, group in by_lang.items():
-        fetcher = WikiFetcher(lang=group_lang)
+        fetcher = WikiFetcher(lang=group_lang, variant=resolved_variant)
         # 用用户工厂或默认工厂创建 converter
         cache = template_cache if template_cache is not None else get_or_load_persistent_cache()
         converter = factory(group_lang, resolved_variant, cache)

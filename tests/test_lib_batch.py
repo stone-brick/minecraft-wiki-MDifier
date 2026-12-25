@@ -156,7 +156,7 @@ class TestLanguageResolution:
         resolved_page, lang = _resolve_and_fetch("https://minecraft.wiki/wiki/Iron_Ingot", None)
         assert resolved_page is page
         assert lang == "en"
-        MockFetcher.assert_called_once_with(lang="en")
+        MockFetcher.assert_called_once_with(lang="en", variant=None)
 
     @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
     def test_explicit_lang_overrides_url_language(self, MockFetcher):
@@ -164,7 +164,7 @@ class TestLanguageResolution:
 
         MockFetcher.return_value.fetch.return_value = WikiPage("X", "x", "api")
         assert _resolve_and_fetch("https://minecraft.wiki/wiki/Iron_Ingot", "zh")[1] == "zh"
-        MockFetcher.assert_called_once_with(lang="zh")
+        MockFetcher.assert_called_once_with(lang="zh", variant=None)
 
     @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
     def test_plain_title_uses_config_language(self, MockFetcher, monkeypatch):
@@ -174,6 +174,29 @@ class TestLanguageResolution:
         monkeypatch.setitem(lib_mod._config, "lang", "en")
         MockFetcher.return_value.fetch.return_value = WikiPage("X", "x", "api")
         assert _resolve_and_fetch("Iron Ingot", None)[1] == "en"
+
+    @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
+    def test_variant_is_forwarded_to_fetcher(self, MockFetcher):
+        from minecraft_wiki_mdifier.lib import _resolve_and_fetch
+
+        MockFetcher.return_value.fetch.return_value = WikiPage("鐵錠", "<div>...</div>", "html")
+        page, lang = _resolve_and_fetch("铁锭", "zh", "zh-tw")
+        assert lang == "zh"
+        assert page.source == "html"
+        MockFetcher.assert_called_once_with(lang="zh", variant="zh-tw")
+
+    @patch("minecraft_wiki_mdifier.lib._convert_one")
+    @patch("minecraft_wiki_mdifier.lib.WikiFetcher")
+    def test_batch_variant_fetches_rendered_html(self, MockFetcher, mock_convert):
+        from minecraft_wiki_mdifier import convert_many
+
+        MockFetcher.return_value.fetch_many.return_value = [
+            WikiPage("鐵錠", '<div class="mw-parser-output">…</div>', "html")
+        ]
+        mock_convert.return_value = SimpleNamespace(title="鐵錠", markdown="…")
+        result = convert_many(["铁锭"], lang="zh", variant="zh-tw", template_cache={})
+        MockFetcher.assert_called_once_with(lang="zh", variant="zh-tw")
+        assert len(result.results) == 1
 
 
 class TestBatchFailureAndIsolation:

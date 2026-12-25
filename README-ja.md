@@ -405,6 +405,7 @@ MdifierError
 
 組み込みの `zh`（zh.minecraft.wiki）、`en`（minecraft.wiki）、`ja`（ja.minecraft.wiki）。
 中文 wiki のデフォルトバリアントは `zh-cn`，`--variant` または `config set variant` で `zh-tw` / `zh-hk` に切り替え可能。
+`zh-tw` / `zh-hk` など中国語の非デフォルト variant は、MediaWiki が variant に従ってレンダリングした公式 HTML を Markdown に整形します。本文・見出し・テンプレートが同じ地域 variant に揃い、リンク先は Wiki の正規の簡体字タイトルを保持します。この経路ではテンプレートマーカーを出力せず、`--detail` の `source` は `html`、`templates` は空です。
 
 **注意**: ja wiki のコンテンツには中国語の注釈が含まれる場合がある。プログラムは日本語ページをそのまま変換し、英語には翻訳しない。
 

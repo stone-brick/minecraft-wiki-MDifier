@@ -391,6 +391,7 @@ MdifierError
 
 内置 `zh`（zh.minecraft.wiki）、`en`（minecraft.wiki）和 `ja`（ja.minecraft.wiki）。
 中文 wiki 默认变体 `zh-cn`，可通过 `--variant` 或 `config set variant` 切换为 `zh-tw` / `zh-hk` 等。
+`zh-tw` / `zh-hk` 等中文非默认变体使用 MediaWiki 官方按 variant 渲染后的页面 HTML，再清洗为 Markdown，以保证正文、标题和模板使用一致的地区变体；Wiki 链接目标仍保留站点的规范简体标题。该路径没有模板标记，`--detail` 的 `templates` 为空、`source` 为 `html`。
 
 ## 项目结构
 

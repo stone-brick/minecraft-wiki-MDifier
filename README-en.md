@@ -411,8 +411,9 @@ MdifierError
 
 Built-in `zh` (zh.minecraft.wiki), `en` (minecraft.wiki), and `ja` (ja.minecraft.wiki).
 zh wiki defaults to `zh-cn` variant; switch via `--variant` or `config set variant` to `zh-tw` / `zh-hk`.
+Non-default Chinese variants such as `zh-tw` / `zh-hk` use MediaWiki's officially rendered variant HTML and clean it into Markdown, so prose, headings, and templates consistently use the requested regional variant. Link targets keep the wiki's canonical Simplified titles. This path emits no template markers; `--detail` reports `source="html"` and empty `templates`.
 
-**Note**: ja wiki's content may contain Chinese annotations; the program outputs English text as-is.
+**Note**: ja wiki's content may contain Chinese annotations; the program converts Japanese pages as-is and does not translate them into English.
 
 ## Project Structure
 

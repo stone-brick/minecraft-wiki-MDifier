@@ -1,5 +1,7 @@
 """测试 pandoc_trimmer.py"""
 
+from unittest.mock import MagicMock
+
 from minecraft_wiki_mdifier.pandoc_trimmer import (
     FORMAT_RENDERERS,
     TEMPLATE_RENDERERS,
@@ -19,6 +21,7 @@ from minecraft_wiki_mdifier.pandoc_trimmer import (
     _rewrite_wiki_urls,
     _strip_mediawiki_syntax,
     _wrap_template,
+    html_to_markdown,
     wikitext_to_format,
 )
 
@@ -733,3 +736,36 @@ class TestTemplateWrappingAndDiagnostics:
         )
         assert seen == ["Missing"]
         assert "{{Missing|x}}" in result
+
+
+class TestRenderedVariantHtml:
+    def test_official_html_is_cleaned_without_reparsing_templates(self):
+        html = (
+            '<div class="mw-parser-output"><h2>取得</h2>'
+            '<div class="mw-editsection">[編輯]</div>'
+            "<p>可以透過<strong>冶煉</strong>"
+            '<a href="/w/%E9%93%81%E7%9F%BF">鐵礦</a>獲得。</p>'
+            '<img src="/icon.png" alt="icon"><div class="navbox">導覽噪聲</div>'
+            '<table class="wikitable"><tbody><tr><th>材料</th><th>配方</th></tr>'
+            '<tr><td>鐵錠</td><td><span class="mcui"><span>placeholder</span></span>'
+            "</td></tr></tbody></table>"
+            '<div style="display:none">隱藏內容</div><noscript>腳本外文字</noscript>'
+            '<span class="mcui outside"><span>placeholder</span></span>'
+            "</div>"
+        )
+        expander = MagicMock()
+        expander._parse_mcui.side_effect = ["[鐵錠|鐵錠|鐵錠] -> 鐵錠", "[A|B] -> C"]
+        expander._parse_table.return_value = [
+            ["材料", "配方"],
+            ["鐵錠", "[鐵錠│鐵錠│鐵錠] -> 鐵錠"],
+        ]
+
+        result = html_to_markdown(html, "zh", expander)
+
+        assert "## 取得" in result
+        assert "可以透過**冶煉**[鐵礦](铁矿)獲得。" in result
+        assert "| 材料 | 配方 |" in result
+        assert "| 鐵錠 | [鐵錠│鐵錠│鐵錠] -> 鐵錠 |" in result
+        assert "```text\n[A|B] -> C\n```" in result
+        for noise in ("編輯", "導覽噪聲", "隱藏內容", "腳本外文字", "placeholder", "!["):
+            assert noise not in result

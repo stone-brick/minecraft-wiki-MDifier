@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `tqdm` 移入运行时依赖，普通安装的批量转换默认获得进度条；批处理在成功或异常结束时显式关闭进度条。
 - 缓存 load/save/prune/clear/info 增加跨进程排他文件锁，`save_cache` 的读盘、合并与原子替换在同一临界区内，避免并发新增条目互相覆盖。
 - 新增可独立运行的 `scripts/cache_lock_probe.py` 真实多进程实测，并修复 Windows 首次创建零长度锁文件时并发初始化写入的竞态。
+- 中文非默认变体（`zh-tw`、`zh-hk` 等）改用 MediaWiki 官方按 variant 渲染的整页 HTML 与专用清理管线，正文、标题、链接标签和模板保持一致；默认 `zh-cn` 的 wikitext 路径不变。
 
 ### Removed
 

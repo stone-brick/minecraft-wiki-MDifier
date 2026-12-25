@@ -1,8 +1,10 @@
 """测试 converter.py"""
 
 import base64
+from unittest.mock import patch
 
 from minecraft_wiki_mdifier.converter import MarkdownConverter
+from minecraft_wiki_mdifier.wiki import WikiPage
 
 
 class TestEncodeCacheValue:
@@ -37,6 +39,17 @@ class TestMarkdownConverter:
         converter = MarkdownConverter(lang="zh", use_persistent_cache=False)
         converter._record_unresolved("Trade uses")
         assert converter.unresolved_templates == frozenset({"Trade uses"})
+
+    def test_html_page_uses_rendered_markup_renderer(self):
+        converter = MarkdownConverter(lang="zh", variant="zh-tw", use_persistent_cache=False)
+        page = WikiPage(
+            title="鐵錠", content='<div class="mw-parser-output">…</div>', source="html"
+        )
+        with patch(
+            "minecraft_wiki_mdifier.pandoc_trimmer.html_to_markdown", return_value="# 鐵錠\n"
+        ) as render_html:
+            assert converter.convert_wiki(page) == "# 鐵錠\n"
+        render_html.assert_called_once_with(page.content, "zh", converter.expander)
 
 
 class TestCancelThreadSafety:

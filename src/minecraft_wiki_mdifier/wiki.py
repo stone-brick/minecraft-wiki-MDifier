@@ -68,12 +68,20 @@ class WikiPage:
 class WikiFetcher:
     """Wiki页面获取器"""
 
-    def __init__(self, lang: str = "zh"):
+    def __init__(self, lang: str = "zh", variant: str | None = None):
         validate_lang(lang)
         self.lang = lang
+        self.variant = variant
         self.api_url = LANG_CONFIG[lang]["api"]
         self.base_url = LANG_CONFIG[lang]["base"]
         self.session = create_session()
+
+    def _rendered_variant(self) -> str | None:
+        """中文非默认地区变体需要取 MediaWiki 渲染后已转换的 HTML。"""
+        if self.lang != "zh":
+            return None
+        variant = str(self.variant or LANG_CONFIG["zh"]["variant"]).lower()
+        return None if variant in ("zh", "zh-cn") else variant
 
     def search(self, query: str, limit: int = 10) -> list[dict]:
         """
@@ -210,6 +218,52 @@ class WikiFetcher:
 
         return WikiPage(title=page_title, content=html_content, source="html")
 
+    def fetch_rendered_variant(self, title: str, variant: str | None = None) -> WikiPage:
+        """从 MediaWiki 已渲染 HTML 获取完整 variant 转换结果。
+
+        raw wikitext 不经过 LanguageConverter；只有解析后的 HTML 才会按 variant
+        转换正文、标题、链接标签和模板。该路径不混入未转换的 wikitext 输出。
+        """
+        variant = variant or self._rendered_variant()
+        if self.lang != "zh" or not variant:
+            raise InvalidInputError("渲染变体路径仅用于中文非默认变体")
+        params = {
+            "action": "parse",
+            "page": title,
+            "prop": "text",
+            "format": "json",
+            "variant": variant,
+            "redirects": "1",
+            "disablelimitreport": "1",
+            "disableeditsection": "1",
+            "disabletoc": "1",
+        }
+        try:
+            response = self.session.get(self.api_url, params=params, timeout=30)
+        except requests.RequestException as exc:
+            raise NetworkError(f"无法连接 {self.api_url}: {exc}") from exc
+        if response.status_code == 404:
+            raise PageNotFoundError(f"页面不存在（API 404）: {title}")
+        if response.status_code != 200:
+            raise WikiAPIError(f"API 返回 {response.status_code}: {title}")
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise WikiAPIError(f"API 返回非 JSON 数据: {title}") from exc
+        parse_result = data.get("parse") if isinstance(data, dict) else None
+        if not isinstance(parse_result, dict):
+            error = data.get("error") if isinstance(data, dict) else None
+            detail = error.get("info") if isinstance(error, dict) else error
+            raise WikiAPIError(f"API 返回无 parse 字段: {title}: {detail}")
+        html = parse_result.get("text", {}).get("*", "")
+        if not html.strip():
+            raise WikiAPIError(f"API 渲染结果为空: {title}")
+        return WikiPage(
+            title=parse_result.get("title", title),
+            content=html,
+            source="html",
+        )
+
     def fetch(self, title: str) -> WikiPage:
         """
         获取Wiki页面，优先使用API
@@ -225,6 +279,10 @@ class WikiFetcher:
             PageNotFoundError: API 和 HTML 都返回 404
             WikiAPIError: API 和 HTML 都返回异常
         """
+        rendered_variant = self._rendered_variant()
+        if rendered_variant:
+            return self.fetch_rendered_variant(title, rendered_variant)
+
         # 优先尝试 API
         try:
             page = self.fetch_via_api(title)

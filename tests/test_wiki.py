@@ -201,6 +201,49 @@ class TestFetchViaHtml:
             fetcher.fetch_via_html("不存在的页面")
 
 
+class TestRenderedVariants:
+    @patch("minecraft_wiki_mdifier.wiki.requests.Session")
+    def test_traditional_variant_fetches_converted_rendered_html(self, MockSession):
+        html = '<div class="mw-parser-output"><p>鐵錠</p></div>'
+        mock_instance = MockSession.return_value
+        mock_instance.get.return_value = _mock_response(
+            200, json_data={"parse": {"title": "鐵錠", "text": {"*": html}}}
+        )
+        page = WikiFetcher("zh", variant="zh-tw").fetch("铁锭")
+        assert page.source == "html"
+        assert page.title == "鐵錠"
+        assert page.content == html
+        params = mock_instance.get.call_args.kwargs["params"]
+        assert params["action"] == "parse"
+        assert params["prop"] == "text"
+        assert params["variant"] == "zh-tw"
+        assert params["redirects"] == "1"
+        assert params["disablelimitreport"] == "1"
+        assert mock_instance.get.call_args.kwargs["timeout"] == 30
+        # 非默认中文变体不能再发一次 wikitext 请求回退为简体。
+        assert mock_instance.get.call_count == 1
+
+    @patch("minecraft_wiki_mdifier.wiki.requests.Session")
+    def test_default_simplified_variant_keeps_wikitext_route(self, MockSession):
+        mock_instance = MockSession.return_value
+        mock_instance.get.return_value = _mock_response(
+            200, json_data={"parse": {"title": "铁锭", "wikitext": {"*": "简体原文"}}}
+        )
+        page = WikiFetcher("zh", variant="zh-cn").fetch("铁锭")
+        assert page.source == "api"
+        params = mock_instance.get.call_args.kwargs["params"]
+        assert params["prop"] == "wikitext"
+        assert "variant" not in params
+
+    @patch("minecraft_wiki_mdifier.wiki.requests.Session")
+    def test_rendered_variant_api_error(self, MockSession):
+        mock_instance = MockSession.return_value
+        mock_instance.get.return_value = _mock_response(200, json_data={"error": {"info": "bad"}})
+        with pytest.raises(WikiAPIError, match="bad"):
+            WikiFetcher("zh", variant="zh-hk").fetch("铁锭")
+        assert mock_instance.get.call_count == 1
+
+
 class TestFetchFallback:
     """fetch() API→HTML 降级逻辑测试"""
 
