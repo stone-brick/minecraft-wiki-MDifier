@@ -43,6 +43,18 @@ pytest tests/test_template_expander.py -v
 pytest tests/ -v --cov=src/minecraft_wiki_mdifier
 ```
 
+## 缓存锁独立实测
+
+无需 pytest 的真实多进程检查：
+
+```bash
+python scripts/cache_lock_probe.py
+# 调整并发度/写入次数/重复轮数，并保存 JSON 报告：
+python scripts/cache_lock_probe.py --workers 4 --writes 25 --rounds 3 --report cache-lock-report.json
+```
+
+脚本每次新建并自动清理临时缓存目录，不接触用户真实缓存；它启动独立子进程验证持锁阻塞、持锁进程异常退出后的系统释放，以及并发 `save_cache` 不丢条目。全部通过时退出码为 0。参数 `--workers`、`--writes`、`--rounds` 必须 >= 1。
+
 ## pre-commit
 
 ```bash

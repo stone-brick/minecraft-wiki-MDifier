@@ -10,6 +10,7 @@ from pathlib import Path
 
 from minecraft_wiki_mdifier.cache import (
     CACHE_TTL,
+    _cache_file_lock,
     cache_info,
     clear_cache,
     load_cache,
@@ -19,6 +20,14 @@ from minecraft_wiki_mdifier.cache import (
 
 
 class TestCache:
+    def test_lock_uses_empty_file_without_prelock_write(self, cache_dir):
+        """Windows 锁可作用于零长度文件；取得锁前写初始化字节会与并发者竞态。"""
+        with _cache_file_lock():
+            lock_file = cache_dir / "templates.json.lock"
+            assert lock_file.exists()
+            assert lock_file.stat().st_size == 0
+        assert lock_file.stat().st_size == 0
+
     def test_load_cache_file_not_exists(self, cache_dir):
         """文件不存在返回空 dict"""
         assert load_cache() == {}

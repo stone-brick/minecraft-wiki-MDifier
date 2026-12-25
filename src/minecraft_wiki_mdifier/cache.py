@@ -66,13 +66,12 @@ def _cache_file_lock() -> Iterator[None]:
             lock_path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
             handle = os.fdopen(fd, "r+b")
-            if os.fstat(fd).st_size == 0:
-                handle.write(b"\0")
-                handle.flush()
             if os.name == "nt":
                 import errno
                 import msvcrt
 
+                # Windows 字节范围锁可以锁零长度文件；不要在取得锁前写入
+                # 初始化字节，否则多个首次进程会争抢写入同一被锁字节。
                 while True:
                     handle.seek(0)
                     try:
@@ -88,7 +87,10 @@ def _cache_file_lock() -> Iterator[None]:
                 fcntl.flock(fd, fcntl.LOCK_EX)
         except OSError as exc:
             if handle is not None:
-                handle.close()
+                try:
+                    handle.close()
+                except OSError:
+                    pass
             raise CacheError(f"缓存加锁失败 ({lock_path}): {exc}") from exc
 
         try:
