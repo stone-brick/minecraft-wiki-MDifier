@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 新增可独立运行的 `scripts/cache_lock_probe.py` 真实多进程实测，并修复 Windows 首次创建零长度锁文件时并发初始化写入的竞态。
 - 中文非默认变体（`zh-tw`、`zh-hk` 等）改用 MediaWiki 官方按 variant 渲染的整页 HTML 与专用清理管线，正文、标题、链接标签和模板保持一致；默认 `zh-cn` 的 wikitext 路径不变。
 - 重构渲染层：新增显式 `DocumentKind`/`DocumentOrigin` 与 `RenderOutput`，拆分 wikitext 与整页 HTML 两条 pipeline；纯模板 HTML 解析移入 `rendering/html_extraction.py`，模板渲染器、上下文和 Markdown 工具独立成模块。HTML 变体不再无意义地加载或写模板缓存。
+- 修复 Pandoc 无法解析含 `{{tc|…}}` 的表格单元格导致英文/日文 `Enchanting` 整页失败的问题；表格内模板改用占位符保护，避免被 Pandoc 静默丢弃。
 
 ### Removed
 

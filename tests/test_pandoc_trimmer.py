@@ -2,7 +2,14 @@
 
 from unittest.mock import MagicMock
 
-from minecraft_wiki_mdifier.pandoc_trimmer import wikitext_to_format
+import pypandoc
+
+from minecraft_wiki_mdifier.pandoc_trimmer import (
+    _protect_table_templates,
+    _restore_table_templates,
+    _unwrap_tc_templates,
+    wikitext_to_format,
+)
 from minecraft_wiki_mdifier.rendering.html_page import html_to_markdown
 from minecraft_wiki_mdifier.rendering.markdown_utils import (
     rewrite_wiki_urls as _rewrite_wiki_urls,
@@ -775,3 +782,51 @@ class TestRenderedVariantHtml:
         assert "```text\n[A|B] -> C\n```" in result
         for noise in ("編輯", "導覽噪聲", "隱藏內容", "腳本外文字", "placeholder", "!["):
             assert noise not in result
+
+
+class TestTableTemplateProtection:
+    def test_tc_cell_attributes_are_unwrapped_to_native_cell_content(self):
+        wikitext = (
+            '{| class="wikitable"\n|-\n'
+            '| data-sort-value="A" rowspan="2" {{tc|Yes|{{BlockSprite|Enchanting Table}}}}\n'
+            "|}"
+        )
+        unwrapped = _unwrap_tc_templates(wikitext)
+        assert "{{tc" not in unwrapped
+        assert '| data-sort-value="A" rowspan="2" | {{BlockSprite|Enchanting Table}}' in unwrapped
+
+    def test_table_cell_templates_survive_pandoc_as_tokens(self):
+        wikitext = (
+            '{| class="wikitable"\n|-\n'
+            '| data-sort-value="A" rowspan="2" {{tc|Yes|{{BlockSprite|Enchanting Table}}}}\n'
+            "\n| [[Cleaving]]{{upcoming|Java Combat Tests}}\n|}"
+        )
+        unwrapped = _unwrap_tc_templates(wikitext)
+        prepared, placeholders = _protect_table_templates(unwrapped)
+        assert "{{" not in prepared
+        assert len(placeholders) == 2
+        assert "{{BlockSprite|Enchanting Table}}" in placeholders.values()
+        rendered = pypandoc.convert_text(
+            prepared,
+            "commonmark_x+raw_attribute",
+            format="mediawiki",
+        )
+        for token in placeholders:
+            assert token in rendered
+
+    def test_placeholder_restores_rendered_inline_template(self):
+        expander = MagicMock()
+        expander.expand.return_value = {
+            "html": "<span>TABLE</span>",
+            "text": "TABLE",
+            "format": "text",
+        }
+        restored = _restore_table_templates(
+            "<td>MDIFIERCELLTEMPLATE0000TOKEN</td>",
+            {"MDIFIERCELLTEMPLATE0000TOKEN": "{{tc|Yes|TABLE}}"},
+            expander,
+            "Enchanting",
+            "en",
+        )
+        expander.expand.assert_called_once_with("{{tc|Yes|TABLE}}", "Enchanting")
+        assert "TABLE" in restored and "MDIFIERCELL" not in restored

@@ -90,6 +90,147 @@ _MEDIAWIKI_INLINE_PATTERN = re.compile(
     re.DOTALL,
 )
 
+
+def _find_inline_template_spans(text: str) -> list[tuple[int, int]]:
+    """找出一行内最外层 {{…}} 的范围（含嵌套模板）。"""
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(text) - 1:
+        if text[index : index + 2] != "{{":
+            index += 1
+            continue
+        depth = 1
+        cursor = index + 2
+        while cursor < len(text) - 1 and depth:
+            if text[cursor : cursor + 2] == "{{":
+                depth += 1
+                cursor += 2
+            elif text[cursor : cursor + 2] == "}}":
+                depth -= 1
+                cursor += 2
+            else:
+                cursor += 1
+        if depth:
+            break
+        spans.append((index, cursor))
+        index = cursor
+    return spans
+
+
+def _split_template_arguments(template_call: str) -> list[str]:
+    """按顶层 ``|`` 切分模板；嵌套模板和内部链接里的竖线不切。"""
+    inner = template_call[2:-2]
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    cursor = 0
+    while cursor < len(inner):
+        if inner[cursor : cursor + 2] in ("{{", "[["):
+            depth += 1
+            cursor += 2
+        elif inner[cursor : cursor + 2] in ("}}", "]]"):
+            depth = max(0, depth - 1)
+            cursor += 2
+        elif inner[cursor] == "|" and depth == 0:
+            parts.append(inner[start:cursor])
+            start = cursor + 1
+            cursor += 1
+        else:
+            cursor += 1
+    parts.append(inner[start:])
+    return parts
+
+
+def _unwrap_tc_templates(wikitext: str) -> str:
+    """把表格单元格中的 {{tc|class|content}} 还原成原生单元格内容。
+
+    ``tc`` 展开为单元格属性 + ``|`` + 内容；Pandoc 无法解析这种“属性后跟模板”
+    的 MediaWiki 写法，但属性本身只是颜色/排序样式，保留其中的内容即可。
+    """
+    lines = wikitext.splitlines(keepends=True)
+    output: list[str] = []
+    table_depth = 0
+    for raw_line in lines:
+        line = raw_line.rstrip("\r\n")
+        ending = raw_line[len(line) :]
+        stripped = line.lstrip()
+        if stripped.startswith("{|"):
+            table_depth += 1
+            output.append(raw_line)
+            continue
+        if table_depth > 0 and stripped[:1] in ("|", "!") and "{{" in line:
+            spans = _find_inline_template_spans(line)
+            for start, end in reversed(spans):
+                arguments = _split_template_arguments(line[start:end])
+                if not arguments or arguments[0].strip().lower() != "tc":
+                    continue
+                content = arguments[-1] if len(arguments) > 1 else ""
+                prefix = line[:start]
+                after_marker = prefix.lstrip()[1:].strip()
+                separator = "| " if after_marker else ""
+                line = line[:start] + separator + content + line[end:]
+            raw_line = line + ending
+        output.append(raw_line)
+        if stripped.startswith("|}"):
+            table_depth = max(0, table_depth - 1)
+    return "".join(output)
+
+
+def _protect_table_templates(wikitext: str) -> tuple[str, dict[str, str]]:
+    """用安全占位符保护表格单元格内的模板，避免 Pandoc 静默丢弃或报错。"""
+    lines = wikitext.splitlines(keepends=True)
+    output: list[str] = []
+    placeholders: dict[str, str] = {}
+    table_depth = 0
+    for raw_line in lines:
+        line = raw_line.rstrip("\r\n")
+        ending = raw_line[len(line) :]
+        stripped = line.lstrip()
+        if stripped.startswith("{|"):
+            table_depth += 1
+        elif table_depth > 0 and stripped[:1] in ("|", "!") and "{{" in line:
+            spans = _find_inline_template_spans(line)
+            for start, end in reversed(spans):
+                token = f"MDIFIERCELLTEMPLATE{len(placeholders):04d}TOKEN"
+                placeholders[token] = line[start:end]
+                # 两侧留空格，避免与紧邻的 [[wiki link]] 合并导致 Pandoc
+                # 把 token 拆进 <a> 标签内部。
+                line = line[:start] + f" {token} " + line[end:]
+            raw_line = line + ending
+        output.append(raw_line)
+        if stripped.startswith("|}"):
+            table_depth = max(0, table_depth - 1)
+    return "".join(output), placeholders
+
+
+def _restore_table_templates(
+    text: str,
+    placeholders: dict[str, str],
+    expander: TemplateExpander,
+    page_title: str,
+    lang: str,
+) -> str:
+    """渲染占位模板并写回 Pandoc 输出（保持 inline，不插块级标记）。"""
+    for token, template_call in placeholders.items():
+        try:
+            expanded = expander.expand(template_call, page_title)
+            expanded_text = expanded.get("text", "")
+            if expanded_text.startswith("[[:Template:") and expanded_text.endswith("]]"):
+                notify_unresolved(template_call)
+                rendered = template_call
+            else:
+                inline_token = _INLINE_MODE.set(True)
+                try:
+                    rendered = _render_template_to_markdown(expanded, lang).strip()
+                finally:
+                    _INLINE_MODE.reset(inline_token)
+        except Exception:
+            notify_unresolved(template_call)
+            rendered = template_call
+        text = text.replace(token, rendered)
+    return text
+
+
 # =============================================================================
 # 注册表（来自 v0.1.3 converter.py）
 # =============================================================================
@@ -129,12 +270,17 @@ def wikitext_to_format(
     wrap_token = _WRAP_CONFIG.set((marker_open, marker_close))
     unresolved_token = _UNRESOLVED_RECORDER.set(on_unresolved)
     try:
-        # pypandoc 预处理：raw_attribute 保留无法处理的模板为 {=mediawiki} 块
+        # pypandoc 预处理：raw_attribute 保留无法处理的模板为 {=mediawiki} 块。
+        # 表格单元格中的模板先改成安全占位符：Pandoc 会静默丢弃它们，且
+        # {{tc|…}} 生成“属性 | 内容”的写法会直接触发解析错误。
+        prepared_wikitext = _unwrap_tc_templates(wikitext)
+        prepared_wikitext, table_templates = _protect_table_templates(prepared_wikitext)
         result = pypandoc.convert_text(
-            wikitext,
+            prepared_wikitext,
             f"{output_format}+raw_attribute",
             format="mediawiki",
         )
+        result = _restore_table_templates(result, table_templates, expander, page_title, lang)
         # 替换 {=mediawiki} 块为渲染后的 Markdown
         return _replace_mediawiki_blocks(result, expander, page_title, lang)
     finally:

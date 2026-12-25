@@ -32,6 +32,7 @@
 - mcui 物品标题从 DOM 来源分流：`data-minetip-title` 明确标记的字段解析为带颜色标签的标题；旧式合并的 `title` 仅在包含可信 `&/` 分隔结构时取标题行并保留样式；普通 `<a title>`、纯文本和没有结构标记的 title 永远不猜测 `&`，因此 `R&D`、`AT&T` 与 URL 不会被误改。
 - URL 相对目标通过 `rendering.markdown_utils.rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
 - `_replace_mediawiki_blocks` 在单个模板展开/渲染异常或返回 `[[:Template:…]]` 时保留原始占位符，并通过 `rendering.template_context.notify_unresolved` 把模板名记入当前 `WikitextPipeline`；因此 `unresolved_templates`/`BatchConvertResult.unresolved` 可用于诊断，`failed` 只表示整页任务异常。
+- 进入 Pandoc 前，表格单元格里的模板会改为安全占位符并在转换后还原渲染；`{{tc|class|content}}` 会还原为原生单元格内容。这样避免 Pandoc 丢弃单元格模板，也避免“属性后跟模板”的 MediaWiki 写法触发解析失败。
 
 ### 中文地区变体
 
