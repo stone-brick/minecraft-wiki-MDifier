@@ -173,7 +173,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `--variant`        | 语言变体（None 则使用配置文件默认值）                   |
 | `-o, --output-dir` | 输出目录（None 则使用配置文件默认值；为 None 则打印到 stdout） |
 | `--workers`        | 跨页并发抓取数（None 则使用配置文件默认值）                |
-| `--no-progress`    | 禁用进度条                                      |
+| `--no-progress`    | 禁用进度条（`tqdm` 随运行时依赖安装）                     |
 | `--marker-format`  | 自定义块级标记，推荐 `open||close`（`{name}` 为模板名占位符；也兼容简单 `open/close`） |
 | `--no-markers`     | 禁用模板起讫标记（`:::name`）                        |
 

@@ -20,6 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 配置按字段类型解析、TOML 转义 Windows 路径、配置错误映射退出 78；CLI 写盘失败不再报告成功。
 - `--no-markers`、`--marker-format`（推荐 `open||close`）及对应配置实际生效；修复超时/API 错误传递和 HTML 404 分类。
 
+### Changed
+
+- `tqdm` 移入运行时依赖，普通安装的批量转换默认获得进度条；批处理在成功或异常结束时显式关闭进度条。
+
 ### Removed
 
 - 删除未使用的遗留 `parser.py` 及测试、重复缓存编码器和不可达渲染代码。

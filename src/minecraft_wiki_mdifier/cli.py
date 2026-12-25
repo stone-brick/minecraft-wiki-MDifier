@@ -352,14 +352,17 @@ def batch_cmd(
                 return c
 
             converter_factory = _make_converter
-        result = convert_many(
-            deduped,
-            lang=lang,
-            variant=resolved_variant,
-            max_workers=resolved_workers,
-            on_progress=progress,
-            converter_factory=converter_factory,
-        )
+        try:
+            result = convert_many(
+                deduped,
+                lang=lang,
+                variant=resolved_variant,
+                max_workers=resolved_workers,
+                on_progress=progress,
+                converter_factory=converter_factory,
+            )
+        finally:
+            progress.close()
         write_errors = _emit_results(result, resolved_output_dir)
 
         # 报告未展开的模板
@@ -562,32 +565,42 @@ def _read_titles_file(path: str) -> list[str]:
     return titles
 
 
-def _make_progress(total: int, enabled: bool):
-    """构造进度回调（tqdm 优先，缺失降级为 stderr 文本）"""
-    if not enabled:
-        return lambda done, total, title: None
+class _ProgressReporter:
+    """批量进度回调；tqdm 随运行依赖安装，缺失时仍可降级为 stderr 文本。"""
 
-    try:
-        from tqdm import tqdm
-    except ImportError:
-        last_emitted = 0
-        threshold = max(1, total // 20)
+    def __init__(self, total: int, enabled: bool):
+        self._enabled = enabled
+        self._bar = None
+        self._last_emitted = 0
+        self._threshold = max(1, total // 20)
+        if enabled:
+            try:
+                from tqdm import tqdm
+            except ImportError:
+                pass
+            else:
+                self._bar = tqdm(total=total, unit="page", dynamic_ncols=True)
 
-        def progress_callback(done, total, title):
-            nonlocal last_emitted
-            if done == total or done - last_emitted >= threshold:
-                click.echo(f"\r进度: {done}/{total}", nl=False, err=True)
-                last_emitted = done
+    def __call__(self, done: int, total: int, title: str) -> None:
+        if not self._enabled:
+            return
+        if self._bar is not None:
+            self._bar.update(1)
+            self._bar.set_postfix_str(title[:30])
+            return
+        if done == total or done - self._last_emitted >= self._threshold:
+            click.echo(f"\r进度: {done}/{total}", nl=False, err=True)
+            self._last_emitted = done
 
-        return progress_callback
+    def close(self) -> None:
+        if self._bar is not None:
+            self._bar.close()
+            self._bar = None
 
-    bar = tqdm(total=total, unit="page", dynamic_ncols=True)
 
-    def progress_callback(done, total, title):
-        bar.update(1)
-        bar.set_postfix_str(title[:30])
-
-    return progress_callback
+def _make_progress(total: int, enabled: bool) -> _ProgressReporter:
+    """构造可调用、可关闭的进度报告器。"""
+    return _ProgressReporter(total, enabled)
 
 
 def _emit_results(result, output_dir: str | None) -> list[OSError]:

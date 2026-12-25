@@ -1,12 +1,13 @@
 """测试 CLI convert --detail"""
 
 import json
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
 
-from minecraft_wiki_mdifier.cli import main
+from minecraft_wiki_mdifier.cli import _make_progress, main
 from minecraft_wiki_mdifier.exceptions import ConfigError
 
 
@@ -293,3 +294,51 @@ class TestFixedCLIBehavior:
             result = CliRunner().invoke(main, ["config", "list"])
         assert result.exit_code == 78
         assert "bad toml" in result.output
+
+
+class TestProgressReporter:
+    def test_disabled_reporter_has_no_output(self):
+        with patch("minecraft_wiki_mdifier.cli.click.echo") as echo:
+            progress = _make_progress(10, enabled=False)
+            progress(1, 10, "Title")
+            progress.close()
+        echo.assert_not_called()
+
+    def test_tqdm_reporter_updates_and_closes(self):
+        bar = MagicMock()
+        with patch("tqdm.tqdm", return_value=bar) as tqdm_cls:
+            progress = _make_progress(3, enabled=True)
+            tqdm_cls.assert_called_once_with(total=3, unit="page", dynamic_ncols=True)
+            title = "A title that is deliberately longer than thirty characters"
+            progress(1, 3, title)
+            bar.update.assert_called_once_with(1)
+            bar.set_postfix_str.assert_called_once_with(title[:30])
+            progress.close()
+            progress.close()
+            bar.close.assert_called_once_with()
+
+    def test_fallback_reporter_throttles_text_output(self):
+        with (
+            patch.dict(sys.modules, {"tqdm": None}),
+            patch("minecraft_wiki_mdifier.cli.click.echo") as echo,
+        ):
+            progress = _make_progress(100, enabled=True)
+            for done in (1, 4, 5, 99, 100):
+                progress(done, 100, "Title")
+            progress.close()
+        assert [call.args[0] for call in echo.call_args_list] == [
+            "\r进度: 5/100",
+            "\r进度: 99/100",
+            "\r进度: 100/100",
+        ]
+        assert all(call.kwargs == {"nl": False, "err": True} for call in echo.call_args_list)
+
+    def test_batch_closes_progress_when_conversion_raises(self):
+        progress = MagicMock()
+        with (
+            patch("minecraft_wiki_mdifier.cli._make_progress", return_value=progress),
+            patch("minecraft_wiki_mdifier.cli.convert_many", side_effect=RuntimeError("boom")),
+        ):
+            result = CliRunner().invoke(main, ["batch", "-t", "Diamond"])
+        assert result.exit_code == 70
+        progress.close.assert_called_once_with()

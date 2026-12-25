@@ -15,7 +15,7 @@ mdifier --version
 python -m minecraft_wiki_mdifier.cli --version
 ```
 
-开发依赖包括 pytest、ruff、pre-commit 和 tqdm。
+运行时依赖包含 tqdm（批量进度条）；开发依赖包括 pytest、ruff 和 pre-commit。
 
 ## 代码检查
 

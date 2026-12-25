@@ -190,7 +190,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `--variant` | 言語バリアント（None → 設定ファイルデフォルト） |
 | `-o, --output-dir` | 出力ディレクトリ（None → 設定ファイルデフォルト；None → stdout） |
 | `--workers` | 並発ページフェッチ数（None → 設定ファイルデフォルト） |
-| `--no-progress` | 進捗バーを無効化 |
+| `--no-progress` | 進捗バーを無効化（`tqdm` は実行時依存に含まれます） |
 | `--marker-format` | カスタムブロックマーカー。`open||close` を推奨（`{name}` = テンプレート名、単純な `open/close` も可） |
 | `--no-markers` | テンプレートマーカー（`:::name`）を無効化 |
 

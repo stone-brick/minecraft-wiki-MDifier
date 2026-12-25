@@ -193,7 +193,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `--variant` | Language variant (None → config default) |
 | `-o, --output-dir` | Output directory (None → config default; None → stdout) |
 | `--workers` | Concurrent page fetches (None → config default) |
-| `--no-progress` | Disable progress bar |
+| `--no-progress` | Disable progress bar (`tqdm` is a runtime dependency) |
 | `--marker-format` | Custom block marker; recommended `open||close` (`{name}` = template name; simple `open/close` also accepted) |
 | `--no-markers` | Disable template markers (`:::name`) |
 
