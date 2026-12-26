@@ -6,10 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Added
 
 - 历史版本支持：`convert` / `convert_detailed` 接受 `oldid=`，URL query `?oldid=...` 自动识别；`WikiPage` / `ConvertResult` 返回实际 `revid`。中文非默认 variant 也支持历史 HTML 渲染，历史抓取失败不会回退到最新版。
 - 新增 `history()` / `mdifier history --json` 分页历史列表（revid、parentid、timestamp、user、comment、size、tags），以及 `compare_revisions()` / `mdifier compare`，分别转换两个同页 revision 后生成 unified diff。
+- 新增 `keep_table_images` 配置/环境变量/CLI 开关（默认 `false`）：表格图标默认转为带 alt 和绝对图片 URL 的表后脚注引用，按表格内图片去重；设为 `true` 时保留为单元格内 Markdown 图片。图片仍保持绝对 URL。
 
 ### Fixed
 
@@ -19,7 +22,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 链接策略统一：当前站点正文超链接使用相对标题（保留 `#fragment` 与查询），站外链接保持/补为绝对 URL；图片资源 URL 保持绝对。
 - 删除 `Navbox` 导航框、`.toc`、`.catlinks`、`.printfooter` 等大体积导航/外围内容，保留相邻正文。
 - 表格富文本保留加粗、斜体、链接、行内代码等可读修饰；`sup.reference` 转为表内脚注标记，从展开 HTML 的 `ol.references` 提取引用文本放在表格后，并去掉仅承载引用的 Infobox Notes 页脚行。
-- 新增 `keep_table_images` 配置/环境变量/CLI 开关（默认 `false`）：表格图标默认转为带 alt 和绝对图片 URL 的表后脚注引用，按表格内图片去重；设为 `true` 时保留为单元格内 Markdown 图片。图片仍保持绝对 URL。
 
 ### Changed
 

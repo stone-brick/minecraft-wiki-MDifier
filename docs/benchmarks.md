@@ -2,13 +2,13 @@
 
 本页记录当前源码在真实 Wiki 上的观察结果，可用 `scripts/benchmark.py` 复现。结果依赖实时 Wiki、网络和机器，不能当作跨机器性能保证。
 
-端到端有效轮次、环境、汇总及被排除的异常轮次见 [benchmark-results-2026-12-27.json](benchmark-results-2026-12-27.json)；这组 3 轮测量时源码为 `main` 的 `6b10773`。HTTP 埋点与按请求耗时投影的原始报告见 [benchmark-network-2026-12-27.json](benchmark-network-2026-12-27.json)，4 轮测量基准提交为 `e757593`（这 4 轮包含首次单轮 + 后续 3 轮）。包版本均为 `0.2.0`（含未发布的本地提交）。
+端到端有效轮次、环境、汇总及被排除的异常轮次见 [benchmark-results-2026-12-27.json](benchmark-results-2026-12-27.json)；这组 3 轮测量时源码为 `main` 的 `6b10773`。HTTP 埋点与按请求耗时投影的原始报告见 [benchmark-network-2026-12-27.json](benchmark-network-2026-12-27.json)，4 轮测量基准提交为 `e757593`（这 4 轮包含首次单轮 + 后续 3 轮）。测量时包版本号仍为 `0.2.0`（含当时未发布的本地提交）；`0.3.0` 的 `src/` 与 `e757593` 一致，之后只调整了 benchmark 脚本和文档，因此性能数据仍适用。
 
 ## 环境与页面
 
 - 日期：2026-12-27（Asia/Shanghai），约 01:50–02:13
 - 系统：Windows-11-10.0.26200-SP0，Intel64 Family 6 Model 186，16 logical CPU
-- Python 3.13.14；Pandoc 3.10；`minecraft-wiki-mdifier` 0.2.0
+- Python 3.13.14；Pandoc 3.10；`minecraft-wiki-mdifier` 0.2.0（测量时版本号；该源码发布为 0.3.0）
 - 语言/变体：`zh` / `zh-cn`
 - 真实页面（5 个）：`工作台`、`苦力怕`、`苹果`、`铁锭`、`Minecraft`
 - 缓存和配置：均重定向到独立临时目录，运行前清除 `MDIFFER_*` 环境变量
