@@ -967,5 +967,6 @@
       ]
     }
   ],
-  "assumed_latency_ms_note": "Assumed value is average complete client HTTP request wall time (includes DNS/TLS/network/server processing), not ping RTT. Projected values use summary medians for E-U, request_count, effective concurrency."
+  "assumed_latency_ms_note": "Assumed value is average complete client HTTP request wall time (includes DNS/TLS/network/server processing), not ping RTT. Projected values use summary medians for E-U, request_count, effective concurrency.",
+  "readme_reference_latency_ms": 250
 }

@@ -55,7 +55,17 @@ mdifier's approach:
 - Clean HTML redundant attributes while preserving semantic structure
 - Cache template expansion results to reduce API calls
 
-> Measured on 2026-12-27 (Windows 11 / Python 3.13.14 / Pandoc 3.10, five Chinese pages): across three complete rounds without HTTP instrumentation, the median was 90.13s for serial conversion with a per-batch shared cache, 85.12s for four fetch workers, 92.01s for a cold persistent cache, 3.25s for a warm disk cache after resetting the in-process singleton, and 3.61s for the same-process memory cache. In four complete HTTP-instrumented rounds, the cold-run median was about **99%** of wall time with at least one HTTP request in flight (range 98.0–99.3%; client request time including server processing, not pure RTT), versus about **47–49%** when warm (range 38.4–52.4%). Assuming an average complete HTTP request time of 250/500/1000ms projects about 51/102/203s for a cold run; pass `--assumed-latency-ms` to calculate. See [benchmark measurements](docs/benchmarks.md) for methodology, ranges, the excluded incomplete network round, and reproduction; these are single-machine observations, not a cross-machine guarantee.
+> **Performance reference (2026-12-27)**: measured with five Chinese pages on Windows 11 / Python 3.13.14 / Pandoc 3.10. Using the common assumption that one complete HTTP request averages **250ms** (including server processing, not pure RTT), median projections from four HTTP-instrumented rounds are:
+>
+> | Scenario | Estimated time |
+> | --- | ---: |
+> | Serial (per-batch shared cache) | 53.8s |
+> | 4 fetch workers (per-batch shared cache) | 52.2s |
+> | Persistent cache (cold start) | 51.4s |
+> | Persistent cache (warm disk) | 1.9s |
+> | Persistent cache (same-process memory warm) | 1.8s |
+>
+> The 250ms value is an assumption for this reference, not a measured network latency. The model keeps measured non-network time and effective HTTP concurrency. In the four instrumented rounds the average complete HTTP request took about 468–477ms for cold runs and 845–853ms for warm page GETs; about 99% of cold wall time had an HTTP request in flight. Recalculate with `--assumed-latency-ms`; see [benchmark measurements](docs/benchmarks.md) for method, ranges, the excluded incomplete network round, and data. This is a single-machine, single-time reference, not a cross-machine guarantee.
 
 ## Installation
 
