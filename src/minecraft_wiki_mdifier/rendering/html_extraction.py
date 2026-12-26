@@ -127,8 +127,11 @@ class ParsedTable:
 class TableReferenceContext:
     """为一张表收集引用定义，并把 sup.reference 转成表内脚注标记。"""
 
-    def __init__(self, scope, table=None):
+    def __init__(self, scope, table=None, keep_images: bool = False):
         self.scope = scope
+        self.keep_images = keep_images
+        table_source = str(table if table is not None else scope)
+        self.table_hash = hashlib.sha1(table_source.encode()).hexdigest()[:8]
         self.definitions = self._collect_definitions(scope)
         self.used: dict[str, str] = {}
 
@@ -165,18 +168,71 @@ class TableReferenceContext:
         safe = re.sub(r"[^A-Za-z0-9_-]+", "-", unquote(anchor).removeprefix("cite_note-"))
         safe = safe.strip("-")[:60] or "ref"
         digest = hashlib.sha1(f"{anchor}\0{text}".encode()).hexdigest()[:8]
-        label = f"table-ref-{safe}-{digest}"
+        label = f"table-ref-{self.table_hash}-{safe}-{digest}"
         self.used.setdefault(label, text)
         return f"[^{label}]"
 
     def footnote_entries(self) -> list[tuple[str, str]]:
         return list(self.used.items())
 
+    @staticmethod
+    def image_alt(img) -> str:
+        alt = str(img.get("alt") or img.get("title") or "").strip()
+        if not alt:
+            parent = img.find_parent(attrs={"title": True})
+            if parent is not None:
+                alt = str(parent.get("title") or "").strip()
+        if not alt:
+            src = str(img.get("src") or img.get("data-src") or "")
+            alt = src.rsplit("/", 1)[-1].split("?", 1)[0] or "image"
+        return alt
 
-def _prepare_cell_fragment(cell, context: TableReferenceContext | None) -> BeautifulSoup:
+    @classmethod
+    def image_markdown(cls, img) -> str:
+        src = str(img.get("src") or img.get("data-src") or "").strip()
+        if not src:
+            return ""
+        alt = cls.image_alt(img)
+        alt = alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        return f"![{alt}]({src})"
+
+    def image_reference(self, img) -> str:
+        """默认将图片转成表后脚注；开启保留时由调用方保留原 img 节点。"""
+        markdown = self.image_markdown(img)
+        if not markdown:
+            return ""
+        if self.keep_images:
+            return markdown
+        label = f"table-img-{self.table_hash}-{hashlib.sha1(markdown.encode()).hexdigest()[:10]}"
+        self.used.setdefault(label, markdown)
+        return f"[^{label}]"
+
+
+def _prepare_cell_fragment(
+    cell, context: TableReferenceContext | None
+) -> tuple[BeautifulSoup, list[str]]:
     soup = BeautifulSoup(str(cell), "html.parser")
     root = soup.find(["td", "th"]) or soup
-    for selector in (
+    keep_images = context is not None and context.keep_images
+    image_markers: list[str] = []
+    if not keep_images:
+        # 默认把图标转换成表后脚注；同一单元格的重复图标只留一个标记。
+        for img in list(root.find_all("img")):
+            if getattr(img, "attrs", None) is None:
+                continue
+            marker = context.image_reference(img) if context is not None else ""
+            target = img.find_parent(class_="sprite-file") or img
+            if getattr(target, "attrs", None) is not None:
+                target.decompose()
+            if marker and marker not in image_markers:
+                image_markers.append(marker)
+    else:
+        # keep_images 模式下 markdownify 只看 img 自身的 alt；把父级 title
+        # 或文件名回退写进 alt，避免保留图片后变成空替代文本。
+        for img in list(root.find_all("img")):
+            if getattr(img, "attrs", None) is not None and not str(img.get("alt") or "").strip():
+                img["alt"] = TableReferenceContext.image_alt(img)
+    selectors = [
         ".mw-references-wrap",
         "ol.references",
         ".reflist",
@@ -184,9 +240,10 @@ def _prepare_cell_fragment(cell, context: TableReferenceContext | None) -> Beaut
         "script",
         "style",
         "noscript",
-        ".sprite-file",
-        "img",
-    ):
+    ]
+    if not keep_images:
+        selectors.extend([".sprite-file", "img"])
+    for selector in selectors:
         for node in list(root.select(selector)):
             if getattr(node, "attrs", None) is not None:
                 node.decompose()
@@ -198,24 +255,20 @@ def _prepare_cell_fragment(cell, context: TableReferenceContext | None) -> Beaut
         sup.replace_with(NavigableString(replacement))
     for anchor in list(root.find_all("a", href=True)):
         anchor.attrs.pop("title", None)
-        if not anchor.get_text(strip=True):
+        if not anchor.get_text(strip=True) and not (keep_images and anchor.find("img")):
             anchor.decompose()
-    return soup
+    return soup, image_markers
 
 
 def html_fragment_to_markdown(fragment, context: TableReferenceContext | None = None) -> str:
     """把单元格/引用文本 HTML 转为行内 Markdown，保留常见文字修饰与链接。"""
-    if isinstance(fragment, BeautifulSoup):
-        soup = fragment
-        root = soup.find(["td", "th"]) or soup
-    elif isinstance(fragment, Tag) and fragment.name in ("td", "th"):
-        soup = _prepare_cell_fragment(fragment, context)
-        root = soup.find(["td", "th"]) or soup
-    else:
-        wrapper = str(fragment)
-        soup = BeautifulSoup(f"<td>{wrapper}</td>", "html.parser")
-        prepared = _prepare_cell_fragment(soup.td, context)
-        root = prepared.find(["td", "th"]) or prepared
+    if isinstance(fragment, (Tag, BeautifulSoup)) and getattr(fragment, "name", None) not in (
+        "td",
+        "th",
+    ):
+        fragment = f"<td>{fragment}</td>"
+    prepared, image_markers = _prepare_cell_fragment(fragment, context)
+    root = prepared.find(["td", "th"]) or prepared
     content = root.decode_contents() if isinstance(root, Tag) else str(root)
     rendered = md(
         content,
@@ -225,7 +278,10 @@ def html_fragment_to_markdown(fragment, context: TableReferenceContext | None = 
     )
     rendered = rendered.replace("\xa0", " ").replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.rstrip() for line in rendered.split("\n")]
-    return "\n".join(line for line in lines if line.strip()).strip()
+    rendered = "\n".join(line for line in lines if line.strip()).strip()
+    if image_markers:
+        rendered = (rendered + " " if rendered else "") + " ".join(image_markers)
+    return rendered
 
 
 def extract_cell_markdown(cell, context: TableReferenceContext | None = None) -> str:
@@ -242,8 +298,13 @@ def _clean_history_text(value: object) -> str:
 class TemplateHtmlParser:
     """把模板展开结果解析为渲染层语义结构；无网络/缓存状态。"""
 
-    def __init__(self, formatter: MinecraftColorFormatter | None = None):
+    def __init__(
+        self,
+        formatter: MinecraftColorFormatter | None = None,
+        keep_table_images: bool = False,
+    ):
         self.formatter = formatter or MinecraftColorFormatter()
+        self.keep_table_images = keep_table_images
 
     def parse_expanded_html(self, html: str, template_call: str | None = None) -> dict:
         """
@@ -314,6 +375,7 @@ class TemplateHtmlParser:
             "format": fmt,
             "table": None,
             "footnotes": [],
+            "keep_table_images": self.keep_table_images,
             "template_name": template_name,
         }
 
@@ -471,7 +533,9 @@ class TemplateHtmlParser:
         if fmt == "infobox_table":
             infobox_rows = elem.find_all(class_="infobox-row")
             if infobox_rows:
-                context = TableReferenceContext(scope or elem, elem)
+                context = TableReferenceContext(
+                    scope or elem, elem, keep_images=self.keep_table_images
+                )
                 rows = []
                 for row in infobox_rows:
                     label = row.find(class_="infobox-row-label")
@@ -489,7 +553,9 @@ class TemplateHtmlParser:
                 else elem.find("table", class_=lambda c: c and "infobox-rows" in c)
             )
             if table:
-                context = TableReferenceContext(scope or elem, table)
+                context = TableReferenceContext(
+                    scope or elem, table, keep_images=self.keep_table_images
+                )
                 working = self._without_reference_footer_rows(table)
                 rows = self.table_to_matrix(working, lambda cell: self._rich_cell(cell, context))
                 if rows:
@@ -501,7 +567,9 @@ class TemplateHtmlParser:
             return ParsedTable(self.parse_table(elem, fmt, infobox_json))
         table = elem if elem.name == "table" else elem.find("table")
         if table:
-            context = TableReferenceContext(scope or elem, table)
+            context = TableReferenceContext(
+                scope or elem, table, keep_images=self.keep_table_images
+            )
             working = self._without_reference_footer_rows(table)
             rows = self.table_to_matrix(working, lambda cell: self._rich_cell(cell, context))
             return ParsedTable(rows, context.footnote_entries())

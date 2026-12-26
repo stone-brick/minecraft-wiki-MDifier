@@ -30,13 +30,11 @@ _VARIANT_HTML_NOISE_SELECTORS = (
     ".navbox",
     ".toc",
     ".mw-jump-link",
-    "img",
-    "figure",
-    ".mw-file-description",
     ".noprint",
     "[hidden]",
 )
 _REFERENCE_NOISE_SELECTORS = (".mw-references-wrap", ".reflist", "sup.reference")
+_MEDIA_NOISE_SELECTORS = ("img", "figure", ".mw-file-description")
 
 
 def html_to_markdown(html: str, lang: str, parser: TemplateHtmlParser) -> str:
@@ -72,10 +70,6 @@ def html_to_markdown(html: str, lang: str, parser: TemplateHtmlParser) -> str:
             and "display:none" in node.get("style", "").replace(" ", "").lower()
         ):
             node.decompose()
-    for anchor in list(root.select("a")):
-        if getattr(anchor, "attrs", None) is not None and not anchor.get_text(strip=True):
-            anchor.decompose()
-
     # 通用 markdownify 对嵌套表/跨行列 HTML 表格不可靠；在 DOM 上复用已经
     # 过测试的矩形矩阵渲染器，再以占位符交给 markdownify。外层表先处理，
     # 嵌套表随外层一起展平，保证最终仍是合法 Markdown 表格。引用文本来自
@@ -98,6 +92,14 @@ def html_to_markdown(html: str, lang: str, parser: TemplateHtmlParser) -> str:
         for node in list(root.select(selector)):
             if getattr(node, "attrs", None) is not None:
                 node.decompose()
+    # 表格已转成占位符；其余位置的图片/图注仍按原有 HTML 变体策略清理。
+    for selector in _MEDIA_NOISE_SELECTORS:
+        for node in list(root.select(selector)):
+            if getattr(node, "attrs", None) is not None:
+                node.decompose()
+    for anchor in list(root.select("a")):
+        if getattr(anchor, "attrs", None) is not None and not anchor.get_text(strip=True):
+            anchor.decompose()
 
     rendered = md(str(root), heading_style="atx", bullet_char="-")
     for token, table_markdown in placeholders.items():

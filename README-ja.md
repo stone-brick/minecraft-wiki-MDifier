@@ -153,7 +153,7 @@ for entry in result.templates.values():
 ### convert
 
 ```bash
-mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
+mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail] [--keep-table-images]
 ```
 
 | オプション | 説明 |
@@ -162,6 +162,7 @@ mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
 | `-l, --lang` | 言語（None → 設定ファイルデフォルト） |
 | `--detail` | 完全な JSON 出力（title, markdown, source, templates） |
 | `--variant` | 言語バリアント（例: zh-cn、zh-tw、zh-hk） |
+| `--keep-table-images / --no-keep-table-images` | テーブルセル内の画像を保持（None → 設定、デフォルトは表後脚注へ変換） |
 
 ### search
 
@@ -177,7 +178,7 @@ mdifier search "QUERY" [-l {zh|en|ja}] [-n NUM]
 ### batch
 
 ```bash
-mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] [--no-progress] [--marker-format FORMAT]
+mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] [--no-progress] [--marker-format FORMAT] [--keep-table-images]
 ```
 
 | オプション | 説明 |
@@ -193,6 +194,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `--no-progress` | 進捗バーを無効化（`tqdm` は実行時依存に含まれます） |
 | `--marker-format` | カスタムブロックマーカー。`open||close` を推奨（`{name}` = テンプレート名、単純な `open/close` も可） |
 | `--no-markers` | テンプレートマーカー（`:::name`）を無効化 |
+| `--keep-table-images / --no-keep-table-images` | テーブルセル内の画像を保持（None → 設定、デフォルトは表後脚注へ変換） |
 
 ### cache
 
@@ -215,9 +217,10 @@ mdifier config edit           # デフォルトエディタで設定ファイル
 ```
 
 - **設定ファイル**: `~/.config/mdifier/config.toml`（XDG 標準）
-- **サポートキー**: `lang`, `variant`, `workers`, `output_dir`, `marker_format`, `no_markers`
+- **サポートキー**: `lang`, `variant`, `workers`, `output_dir`, `marker_format`, `no_markers`, `keep_table_images`
 - **自動型推論**: `"4"` → int、`"true"` → bool、他 → string
 - **優先度**: `デフォルト < 設定ファイル < 環境変数 MDIFFER_* < CLI 引数`
+- **テーブル画像**: `keep_table_images` のデフォルトは `false`。テーブル内のアイコン/画像は alt と絶対 URL を含む表後脚注参照になります。セル内に保持する場合は `mdifier config set keep_table_images true` または `--keep-table-images` を指定します。
 
 ## Python API
 

@@ -123,6 +123,11 @@ def main():
     default=None,
     help="历史 revision id（也可直接在 URL 中传 ?oldid=...）",
 )
+@click.option(
+    "--keep-table-images/--no-keep-table-images",
+    default=None,
+    help="保留表格单元格中的图片（默认按配置；默认配置为转换为表后引用）",
+)
 def convert_cmd(
     title_or_url: str,
     output: str | None,
@@ -130,6 +135,7 @@ def convert_cmd(
     detail: bool,
     variant: str | None,
     oldid: int | None,
+    keep_table_images: bool | None,
 ):
     """
     转换Wiki页面为Markdown
@@ -144,12 +150,21 @@ def convert_cmd(
     """
     cfg = _read_config_or_exit()[0]
     resolved_variant = variant if variant is not None else cfg.get("variant")
+    resolved_keep_images = (
+        keep_table_images
+        if keep_table_images is not None
+        else bool(cfg.get("keep_table_images", False))
+    )
     try:
         if detail:
             import json
 
             result = convert_detailed(
-                title_or_url, lang=lang, variant=resolved_variant, oldid=oldid
+                title_or_url,
+                lang=lang,
+                variant=resolved_variant,
+                oldid=oldid,
+                keep_table_images=resolved_keep_images,
             )
             content = json.dumps(
                 {
@@ -163,7 +178,13 @@ def convert_cmd(
                 indent=2,
             )
         else:
-            content = convert(title_or_url, lang=lang, variant=resolved_variant, oldid=oldid)
+            content = convert(
+                title_or_url,
+                lang=lang,
+                variant=resolved_variant,
+                oldid=oldid,
+                keep_table_images=resolved_keep_images,
+            )
 
         if output:
             try:
@@ -406,6 +427,11 @@ def compare_cmd(
     "--marker-format", default=None, help="自定义模板标记，格式 'open/close'，如 ':::{name}:::/:::'"
 )
 @click.option("--no-markers", is_flag=True, help="禁用模板起讫标记（:::name）")
+@click.option(
+    "--keep-table-images/--no-keep-table-images",
+    default=None,
+    help="保留表格单元格中的图片（默认按配置；默认配置为转换为表后引用）",
+)
 def batch_cmd(
     titles,
     input_file,
@@ -418,6 +444,7 @@ def batch_cmd(
     no_progress,
     marker_format,
     no_markers,
+    keep_table_images,
 ):
     """
     批量转换 Wiki 页面
@@ -436,6 +463,11 @@ def batch_cmd(
         marker_format if marker_format is not None else cfg.get("marker_format")
     )
     resolved_no_markers = bool(no_markers or cfg.get("no_markers", False))
+    resolved_keep_images = (
+        keep_table_images
+        if keep_table_images is not None
+        else bool(cfg.get("keep_table_images", False))
+    )
     try:
         items: list[str] = list(titles)
         if input_file:
@@ -481,6 +513,7 @@ def batch_cmd(
                     variant=item_variant,
                     template_cache=cache,
                     use_persistent_cache=False,
+                    keep_table_images=resolved_keep_images,
                 )
                 c.template_marker_open = open_
                 c.template_marker_close = close_
@@ -495,6 +528,7 @@ def batch_cmd(
                 max_workers=resolved_workers,
                 on_progress=progress,
                 converter_factory=converter_factory,
+                keep_table_images=resolved_keep_images,
             )
         finally:
             progress.close()

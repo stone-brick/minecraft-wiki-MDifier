@@ -140,7 +140,9 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
     table = soup.find("table")
     if not table:
         return _render_html_generic(expanded, lang)
-    context = TableReferenceContext(soup, table)
+    context = TableReferenceContext(
+        soup, table, keep_images=bool(expanded.get("keep_table_images", False))
+    )
 
     # 1. 解析所有行（BeautifulSoup 元素）
     all_trs = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]

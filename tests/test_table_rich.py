@@ -45,7 +45,7 @@ def test_infobox_reference_becomes_table_footnote_not_footer_row():
     assert parsed["table"][0][0] == "Written in"
     marker = parsed["table"][0][1]
     assert "**Java**" in marker and "`JVM`" in marker
-    assert re.search(r"\[\^table-ref-java-1-[0-9a-f]{8}\]$", marker)
+    assert re.search(r"\[\^table-ref-[0-9a-f]{8}-java-1-[0-9a-f]{8}\]$", marker)
     assert len(parsed["table"]) == 1
     assert len(parsed["footnotes"]) == 1
     label, text = parsed["footnotes"][0]
@@ -54,7 +54,7 @@ def test_infobox_reference_becomes_table_footnote_not_footer_row():
 
     rendered = _render_template_to_markdown(parsed, "en")
     assert ":::Infobox program\n| Written in |" in rendered
-    assert "[^table-ref-java-1-" in rendered
+    assert re.search(r"\[\^table-ref-[0-9a-f]{8}-java-1-[0-9a-f]{8}\]", rendered)
     table_end = rendered.index("\n\n[^table-ref-")
     definition = rendered[table_end:]
     assert "[Java site](https://example.org/java)" in definition
@@ -77,9 +77,9 @@ def test_html_page_table_preserves_formatting_and_moves_reference_after_table():
     # Definition appears after the table's final row, not in a Notes row.
     assert "Notes" not in rendered
     table_line = next(line for line in rendered.splitlines() if line.startswith("| [Language]"))
-    assert "[^table-ref-java-1-" in table_line
+    assert re.search(r"\[\^table-ref-[0-9a-f]{8}-java-1-[0-9a-f]{8}\]", table_line)
     definition_line = next(
-        line for line in rendered.splitlines() if line.startswith("[^table-ref-java-1-")
+        line for line in rendered.splitlines() if line.startswith("[^table-ref-")
     )
     assert "[Java site]" in definition_line
     assert rendered.index(definition_line) > rendered.index(table_line)
@@ -96,9 +96,10 @@ def test_table_grid_preserves_rich_text_and_footnote(tmp_path):
         "Note <i>text</i></span></li></ol></div>"
     )
     result = _render_table_grid({"html": html, "template_name": "TestTable"}, "en")
-    assert "| [**Iron Ingot**](/w/Iron_Ingot) | value [^table-ref-x-1-" in result
+    assert "| [**Iron Ingot**](/w/Iron_Ingot) | value [^table-ref-" in result
+    assert "-x-1-" in result
     assert "| Plain | `x_y` |" in result
-    assert "\n\n[^table-ref-x-1-" in result
+    assert re.search(r"\n\n\[\^table-ref-[0-9a-f]{8}-x-1-[0-9a-f]{8}\]:", result)
     assert "Note *text*" in result
 
 

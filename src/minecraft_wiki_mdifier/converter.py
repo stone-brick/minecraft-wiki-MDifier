@@ -26,9 +26,11 @@ class MarkdownConverter:
         variant: str | None = None,
         template_cache: dict | None = None,
         use_persistent_cache: bool | None = None,
+        keep_table_images: bool = False,
     ):
         self.lang = lang
         self.variant = variant
+        self.keep_table_images = bool(keep_table_images)
         self.template_marker_open = DEFAULT_MARKER_OPEN
         self.template_marker_close = DEFAULT_MARKER_CLOSE
         if use_persistent_cache is None:
@@ -47,7 +49,7 @@ class MarkdownConverter:
         self._cancelled = False
         self._cancel_lock = threading.Lock()
 
-        self.html_parser = TemplateHtmlParser()
+        self.html_parser = TemplateHtmlParser(keep_table_images=self.keep_table_images)
         self.expander = TemplateExpander(
             lang=lang,
             variant=variant,
@@ -85,6 +87,7 @@ class MarkdownConverter:
             variant=self.variant,
             marker_open=self.template_marker_open,
             marker_close=self.template_marker_close,
+            keep_table_images=self.keep_table_images,
         )
 
     def render_document(self, page: WikiPage) -> RenderOutput:

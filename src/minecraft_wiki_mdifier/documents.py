@@ -28,6 +28,7 @@ class RenderOptions:
     variant: str | None = None
     marker_open: str = ":::{name}\n"
     marker_close: str = "\n:::\n"
+    keep_table_images: bool = False
 
 
 @dataclass(frozen=True)

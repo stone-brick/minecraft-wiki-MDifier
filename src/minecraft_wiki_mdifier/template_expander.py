@@ -25,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 # 展开结果包含已解析的 table 矩阵；提取规则变化时必须换命名空间，
 # 否则持久缓存会让旧结果继续生效。
-TEMPLATE_RESULT_CACHE_VERSION = "v3"
+TEMPLATE_RESULT_CACHE_VERSION = "v5"
 
 
 def _encode_cache_value(v: str) -> str:
@@ -62,6 +62,7 @@ class TemplateExpander:
         page_context = page_title or ""
         cache_key = _encode_cache_value(
             f"{TEMPLATE_RESULT_CACHE_VERSION}:"
+            f"{int(getattr(self.parser, 'keep_table_images', False))}:"
             f"{self.lang}:{self.variant}:{page_context}:{template_call}"
         )
         with self._cache_lock:

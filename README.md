@@ -136,7 +136,7 @@ for entries in result.templates.values():
 ### convert
 
 ```bash
-mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
+mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail] [--keep-table-images]
 ```
 
 | 选项             | 说明                                           |
@@ -145,6 +145,7 @@ mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
 | `-l, --lang`   | 语言；不传时 URL 用链接语言，普通标题用配置默认值；显式传参优先 |
 | `--detail`     | 输出完整 JSON（含 title、markdown、source、templates） |
 | `--variant`    | 语言变体（如 zh-cn、zh-tw、zh-hk）                     |
+| `--keep-table-images / --no-keep-table-images` | 是否保留表格单元格中的图片；默认按配置（默认配置为转表后脚注） |
 
 ### search
 
@@ -160,7 +161,7 @@ mdifier search "QUERY" [-l {zh|en|ja}] [-n NUM]
 ### batch
 
 ```bash
-mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] [--no-progress] [--marker-format FORMAT]
+mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] [--no-progress] [--marker-format FORMAT] [--keep-table-images]
 ```
 
 | 选项                 | 说明                                         |
@@ -176,6 +177,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `--no-progress`    | 禁用进度条（`tqdm` 随运行时依赖安装）                     |
 | `--marker-format`  | 自定义块级标记，推荐 `open||close`（`{name}` 为模板名占位符；也兼容简单 `open/close`） |
 | `--no-markers`     | 禁用模板起讫标记（`:::name`）                        |
+| `--keep-table-images / --no-keep-table-images` | 是否保留表格图片；默认按配置，默认配置为转表后脚注引用 |
 
 ### cache
 
@@ -198,8 +200,9 @@ mdifier config edit             # 用默认编辑器打开
 ```
 
 - **配置文件**：`~/.config/mdifier/config.toml`（XDG 标准）
-- **支持的 key**：`lang`、`variant`、`workers`、`output_dir`、`marker_format`、`no_markers`
-- **类型按字段声明**：字符串字段即使写成 `"2026"`/`"true"` 也保持字符串；`workers` 转整数，`no_markers` 接受 true/false/yes/no/1/0
+- **支持的 key**：`lang`、`variant`、`workers`、`output_dir`、`marker_format`、`no_markers`、`keep_table_images`
+- **类型按字段声明**：字符串字段即使写成 `"2026"`/`"true"` 也保持字符串；`workers` 转整数，`no_markers` / `keep_table_images` 接受 true/false/yes/no/1/0
+- **表格图片**：默认 `keep_table_images = false`，调用 `mdifier config set keep_table_images true` 可将图标/图片保留在单元格中；默认则把每张图片作为带 alt 的表后脚注引用，图片 URL 保持绝对。
 - **优先级**：`默认值 < 配置文件 < 环境变量 MDIFFER_* < CLI 参数`
 
 ## Python API

@@ -27,6 +27,7 @@ CONFIG_KEYS: dict[str, type] = {
     "output_dir": str,
     "marker_format": str,
     "no_markers": bool,
+    "keep_table_images": bool,
 }
 
 # 代码默认值
@@ -37,6 +38,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "output_dir": None,
     "marker_format": None,  # None 表示使用 converter 默认
     "no_markers": False,
+    "keep_table_images": False,  # 默认将表格图片移到表后引用
 }
 
 

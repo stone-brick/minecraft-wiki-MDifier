@@ -156,7 +156,7 @@ for entry in result.templates.values():
 ### convert
 
 ```bash
-mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
+mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail] [--keep-table-images]
 ```
 
 | Option | Description |
@@ -165,6 +165,7 @@ mdifier convert "TITLE_OR_URL" [-o OUTPUT] [--lang {zh|en|ja}] [--detail]
 | `-l, --lang` | Language (None → config default) |
 | `--detail` | Full JSON output (title, markdown, source, templates) |
 | `--variant` | Language variant (e.g. zh-cn, zh-tw, zh-hk) |
+| `--keep-table-images / --no-keep-table-images` | Keep images inside table cells; None → config default (default config converts them to table footnotes) |
 
 ### search
 
@@ -180,7 +181,7 @@ mdifier search "QUERY" [-l {zh|en|ja}] [-n NUM]
 ### batch
 
 ```bash
-mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] [--no-progress] [--marker-format FORMAT]
+mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] [--no-progress] [--marker-format FORMAT] [--keep-table-images]
 ```
 
 | Option | Description |
@@ -196,6 +197,7 @@ mdifier batch [-t TITLE] [-i FILE] [--from-search QUERY] [-o DIR] [--workers N] 
 | `--no-progress` | Disable progress bar (`tqdm` is a runtime dependency) |
 | `--marker-format` | Custom block marker; recommended `open||close` (`{name}` = template name; simple `open/close` also accepted) |
 | `--no-markers` | Disable template markers (`:::name`) |
+| `--keep-table-images / --no-keep-table-images` | Keep table cell images; None → config default (converts them to table footnotes by default) |
 
 ### cache
 
@@ -218,9 +220,10 @@ mdifier config edit           # Open config file in default editor
 ```
 
 - **Config file**: `~/.config/mdifier/config.toml` (XDG standard)
-- **Supported keys**: `lang`, `variant`, `workers`, `output_dir`, `marker_format`, `no_markers`
+- **Supported keys**: `lang`, `variant`, `workers`, `output_dir`, `marker_format`, `no_markers`, `keep_table_images`
 - **Auto-type**: `"4"` → int, `"true"` → bool, other → string
 - **Priority**: `default < config file < env var MDIFFER_* < CLI arg`
+- **Table images**: `keep_table_images` defaults to `false`: table icons/images become table-after footnote references with alt text and absolute URLs. Run `mdifier config set keep_table_images true` (or pass `--keep-table-images`) to keep them inside cells.
 
 ## Python API
 

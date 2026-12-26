@@ -28,6 +28,12 @@ from minecraft_wiki_mdifier.wiki import (
 _config = load_config()
 
 
+def _resolve_keep_table_images(value: bool | None) -> bool:
+    if value is not None:
+        return bool(value)
+    return bool(_config.get("keep_table_images", False))
+
+
 @dataclass
 class ConvertResult:
     """转换结果"""
@@ -80,6 +86,7 @@ def convert(
     template_cache: dict | None = None,
     variant: str | None = None,
     oldid: int | None = None,
+    keep_table_images: bool | None = None,
 ) -> str:
     """
     将Minecraft Wiki页面转换为Markdown
@@ -93,6 +100,7 @@ def convert(
             None 则使用跨进程持久缓存
         variant: 语言变体（None 则使用配置文件默认值）
         oldid: 历史 revision id（None 则优先取 URL 的 oldid，否则最新版）
+        keep_table_images: 是否保留表格图片（None 时使用配置，默认 False 转表后引用）
 
     Returns:
         Markdown格式字符串
@@ -119,6 +127,7 @@ def convert(
         variant=resolved_variant,
         template_cache=cache,
         use_persistent_cache=use_persistent,
+        keep_table_images=_resolve_keep_table_images(keep_table_images),
     )
     result = converter.convert_wiki(page)
     if use_persistent:
@@ -131,6 +140,7 @@ def convert_detailed(
     lang: str | None = None,
     variant: str | None = None,
     oldid: int | None = None,
+    keep_table_images: bool | None = None,
 ) -> ConvertResult:
     """
     将Minecraft Wiki页面转换为Markdown，并返回详细信息
@@ -140,6 +150,7 @@ def convert_detailed(
         lang: 语言，'zh'或'en'，None 时 URL 使用链接语言、标题使用配置默认值
         variant: 语言变体（None 则使用配置文件默认值）
         oldid: 历史 revision id（None 则优先取 URL 的 oldid，否则最新版）
+        keep_table_images: 是否保留表格图片（None 时使用配置，默认 False 转表后引用）
 
     Returns:
         ConvertResult对象，包含标题、Markdown、来源和模板数据
@@ -158,6 +169,7 @@ def convert_detailed(
         variant=resolved_variant,
         template_cache=get_or_load_persistent_cache(),
         use_persistent_cache=False,
+        keep_table_images=_resolve_keep_table_images(keep_table_images),
     )
     markdown = converter.convert_wiki(page)
     return ConvertResult(
@@ -203,6 +215,7 @@ def convert_many(
     on_progress: Callable[[int, int, str], None] | None = None,
     template_cache: dict | None = None,
     converter_factory: Callable[[str, str | None, dict | None], MarkdownConverter] | None = None,
+    keep_table_images: bool | None = None,
 ) -> BatchConvertResult:
     """
     批量转换 Wiki 页面
@@ -216,6 +229,7 @@ def convert_many(
         template_cache: 跨批次共享的内存缓存（None 则使用持久缓存）
         converter_factory: 自定义 converter 工厂 (lang, variant, cache) -> MarkdownConverter
             用于获得 converter 引用（如想从外部调用 cancel()）
+        keep_table_images: 是否保留表格图片（None 时使用配置，默认 False 转表后引用）
 
     Returns:
         BatchConvertResult，含 results 和 failed 列表
@@ -236,6 +250,7 @@ def convert_many(
     resolved_lang = lang if lang is not None else _config.get("lang", "zh")
     resolved_variant = variant if variant is not None else _config.get("variant")
     resolved_workers = max_workers if max_workers is not None else _config.get("workers", 4)
+    resolved_keep_images = _resolve_keep_table_images(keep_table_images)
     validate_lang(resolved_lang)
     if not items:
         return BatchConvertResult(results=[], failed=[], unresolved=[])
@@ -270,6 +285,7 @@ def convert_many(
             variant=item_variant,
             template_cache=cache,
             use_persistent_cache=False,
+            keep_table_images=resolved_keep_images,
         )
 
     factory = converter_factory or default_factory
@@ -286,6 +302,12 @@ def convert_many(
         # 用用户工厂或默认工厂创建 converter
         cache = template_cache if template_cache is not None else get_or_load_persistent_cache()
         converter = factory(group_lang, resolved_variant, cache)
+        if keep_table_images is not None and hasattr(converter, "html_parser"):
+            parser = getattr(converter, "html_parser", None)
+            if parser is not None and hasattr(parser, "keep_table_images"):
+                parser.keep_table_images = resolved_keep_images
+            if hasattr(converter, "keep_table_images"):
+                converter.keep_table_images = resolved_keep_images
         titles = [t for _, t, _ in group]
         oldids = [oldid for _, _, oldid in group]
 

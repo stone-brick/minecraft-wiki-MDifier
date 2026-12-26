@@ -28,7 +28,8 @@
 - `wikitext_to_format` 接受可选的 `marker_open`/`marker_close`（`{name}` 占位符）和 `on_unresolved` 回调；默认块级标记是 `:::{name}`，两参数均为空时禁用标记。标记设置通过线程安全的 contextvar 传给所有渲染器；行内 raw inline 永远不加块标记、返回纯内联文本。Pandoc 把行内模板提升为列表项内的 fenced raw block 时，`_is_embedded_raw_block` 根据 fence 同一行前后的非空容器内容识别内嵌上下文，也按内联渲染；真正独占一行的块仍保留标记，不依赖模板名白名单。
 - `rendering.html_extraction.TemplateHtmlParser` 是纯 HTML 提取器，无网络、缓存或线程状态；`TemplateExpander` 只负责请求、缓存与 single-flight，展开后调用解析器。解析以完整 parser output 为根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
 - 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。单元格富文本由 `extract_cell_markdown()` 提取：加粗、斜体、链接、行内代码等保留为 Markdown，仅真实 `<br>`、块级边界产生换行；`extract_cell_text()` 保留为无格式纯文本辅助。解析展开 HTML 时同时删除隐藏的 `pre.chest-json` 机器载荷。
-- `TableReferenceContext` 解析 `ol.references` 中的引用定义；表格单元格里的 `<sup class="reference">` 变为带稳定哈希标签的 `[^table-ref-…]`，定义追加在对应表格后（`render_markdown_table(..., footnotes=...)` / `_render_table_grid`）。标签带引用 ID 与文本哈希，避免与页面全局 `[^n]` 冲突；多张表复用同一引用时最终布局去重定义。仅承载引用的 `.infobox-footer` Notes 行不再作为表格内容。
+- `TableReferenceContext` 解析 `ol.references` 中的引用定义；表格单元格里的 `<sup class="reference">` 变为带稳定哈希标签的 `[^table-ref-…]`，定义追加在对应表格后（`render_markdown_table(..., footnotes=...)` / `_render_table_grid`）。标签带表格指纹、引用 ID 与文本哈希，避免与页面全局 `[^n]` 冲突；多张表复用同一引用时最终布局去重定义。仅承载引用的 `.infobox-footer` Notes 行不再作为表格内容。
+- 表格图片默认（`keep_table_images=false`）不嵌入单元格：转换为 `table-img-<表格指纹>-<图片哈希>` 的表后脚注，定义含 alt 文本和图片 URL；同表格重复图片共用定义。`keep_table_images=true` 时保留为单元格内 Markdown 图片，缺失 img alt 时回退到父级 title 或文件名。该选项通过 `RenderOptions`/`TemplateHtmlParser`、`MarkdownConverter`、Python API 与 CLI 全链路传递；模板缓存键含标志位。
 - `mcui` 有专用 `_render_mcui`，把结构化网格文本放进 fenced `text` 代码块；`_parse_grid_input` 忽略隐藏的 `searchaux` 间隔，只计 `invslot`，不会再把 3 列变成 6 列。
 - mcui 物品标题从 DOM 来源分流：`data-minetip-title` 明确标记的字段解析为带颜色标签的标题；旧式合并的 `title` 仅在包含可信 `&/` 分隔结构时取标题行并保留样式；普通 `<a title>`、纯文本和没有结构标记的 title 永远不猜测 `&`，因此 `R&D`、`AT&T` 与 URL 不会被误改。
 - URL 相对目标通过 `rendering.markdown_utils.rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
@@ -55,7 +56,7 @@
 
 - `pandoc_trimmer.wikitext_to_format()` 给 Pandoc 传 `--wrap=none`，避免窗口宽度造成软换行。
 - `MarkdownConverter.render_document()` 在 pipeline 输出后调用 `rendering.markdown_layout.normalize_markdown_layout()`：保护 fenced/inline code，解析简单语言转换标记并去掉空标记，删除空模板围栏，压缩多余空行，去除标题/表格/普通行尾部空白（保留 Markdown 硬换行）。该步骤同时作用于 wikitext 与 HTML 两条 pipeline。
-- `normalize_markdown_links()` 把当前站点（`SITE_LANGS.get(host) == lang`）的正文超链接从 `/w/`、`/wiki/` 或绝对 URL 规范为相对标题，保留查询和 fragment；站外链接保持绝对，协议相对外链补为 `https:`；Markdown 图片 URL 不改动。
+- `normalize_markdown_links()` 把当前站点（`SITE_LANGS.get(host) == lang`）的正文超链接从 `/w/`、`/wiki/` 或绝对 URL 规范为相对标题，保留查询和 fragment；站外链接保持绝对，协议相对外链补为 `https:`。图片 URL 不做正文相对化：`rewrite_wiki_urls()` 先把站内 `/images/…` 补成绝对 URL。
 - `Navbox` 模板渲染直接返回空；展开/HTML 路径删除 `.navbox`、`.navbox-inner`、`.toc`、`.catlinks`、`.printfooter` 大块导航内容，保留其兄弟正文。
 
 ## 入口与模块
@@ -91,7 +92,7 @@
 
 ## 模板缓存
 
-- 键为 URL-safe Base64 编码的 `TEMPLATE_RESULT_CACHE_VERSION:lang:variant:page_title:template_call`（当前版本前缀 `v3`，解析规则变化时递增以隔离旧缓存结果）。`expand` 会把页面标题传入 API 的 `title=`；缺标题时用空上下文。`convert_many` 的每页调用都传 `WikiPage.title`。
+- 键为 URL-safe Base64 编码的 `TEMPLATE_RESULT_CACHE_VERSION:keep_table_images:lang:variant:page_title:template_call`（当前版本前缀 `v5`，解析规则变化时递增以隔离旧缓存结果；图片模式也分区）。`expand` 会把页面标题传入 API 的 `title=`；缺标题时用空上下文。`convert_many` 的每页调用都传 `WikiPage.title`。
 - `TemplateExpander` 在同一缓存锁下查询缓存/登记 in-flight `Future`。同一键并发只有 owner 发请求，其他线程等待同一结果；失败也会通知等待者。`get_used_cache()` 返回本实例命中/新增过的条目。
 - `MarkdownConverter(template_cache=..., use_persistent_cache=None)`：注入字典时默认只做内存共享、不写盘；未注入默认 `load_cache()`。显式 `use_persistent_cache=True/False` 可覆盖。`flush_cache()` 仅在启用持久化时写盘。
 - `convert()` 未传 `template_cache` 时仅对 wikitext 文档使用模块级 `get_or_load_persistent_cache()` 并在末尾 flush；HTML 变体不加载也不 flush 模板缓存；传入字典时不写盘。`convert_many()` 未传时使用同一单例，只有批次中出现 wikitext 页面才在整批末尾 save；传入字典时不写盘。

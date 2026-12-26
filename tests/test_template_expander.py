@@ -251,6 +251,39 @@ class TestParseTable:
             for key in cache
         )
 
+    @patch("minecraft_wiki_mdifier.template_expander.requests.Session")
+    def test_keep_table_images_setting_partitions_template_cache(self, MockSession):
+        instance = MockSession.return_value
+        instance.post.return_value.status_code = 200
+        instance.post.return_value.json.return_value = {
+            "parse": {
+                "text": {
+                    "*": '<div class="mw-parser-output"><table class="infobox-rows">'
+                    "<tr><th>Item</th><td><b>Iron</b> "
+                    '<img src="/images/x.png" alt="Icon"></td></tr></table></div>'
+                }
+            }
+        }
+        cache = {}
+        default = TemplateExpander(
+            "en",
+            template_cache=cache,
+            parser=TemplateHtmlParser(keep_table_images=False),
+        ).expand("{{Infobox item}}", "Iron Ingot")
+        kept = TemplateExpander(
+            "en",
+            template_cache=cache,
+            parser=TemplateHtmlParser(keep_table_images=True),
+        ).expand("{{Infobox item}}", "Iron Ingot")
+        assert instance.post.call_count == 2
+        assert "[^table-img-" in default["table"][0][1]
+        assert default["footnotes"]
+        assert "![Icon]" in kept["table"][0][1]
+        assert kept["footnotes"] == []
+        decoded = [base64.urlsafe_b64decode(key).decode("utf-8") for key in cache]
+        assert any(":0:" in key for key in decoded)
+        assert any(":1:" in key for key in decoded)
+
     def test_clean_infobox_html_preferred_over_dirty_history_json(self):
         import json
 

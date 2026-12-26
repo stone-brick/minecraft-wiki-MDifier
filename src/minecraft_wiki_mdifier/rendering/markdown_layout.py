@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote, urlsplit
 
-from minecraft_wiki_mdifier.rendering.markdown_utils import resolve_language_markup
+from minecraft_wiki_mdifier.rendering.markdown_utils import (
+    resolve_language_markup,
+    rewrite_wiki_urls,
+)
 from minecraft_wiki_mdifier.wiki import LANG_CONFIG, SITE_LANGS
 
 
@@ -175,6 +178,8 @@ def _mask_code(markdown: str) -> tuple[str, list[tuple[str, str]]]:
 
 def _normalize_layout(masked: str, lang: str) -> str:
     text = resolve_language_markup(masked, lang)
+    # 表格/HTML 提取出的站内图片路径先补全，随后普通超链接再转回相对标题。
+    text = rewrite_wiki_urls(text, str(LANG_CONFIG[lang]["static_base"]))
     text = normalize_markdown_links(text, lang)
 
     # 同一引用可能出现在多张表中（标签由引用与文本确定）；只保留首个定义。
