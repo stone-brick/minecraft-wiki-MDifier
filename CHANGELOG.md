@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - 模板展开结果缓存键加入 `TEMPLATE_RESULT_CACHE_VERSION`（当前 `v5`）及 `keep_table_images` 标志位，升级或切换图片模式后不会复用另一种解析结果。
 - 新增面向用户与 AI 的[转换结果约定](docs/output-conventions.md)，说明模板围栏、链接目标、表格脚注/图片、删减策略、缓存新鲜度与历史 oldid 语义并附示例；三语 README 增加入口和摘要。
-- 重写 `scripts/benchmark.py`：隔离临时缓存/配置、按轮次测量、区分持久缓存冷启动/热磁盘/同进程内存热，并将 incomplete 结果视为失败；新增 HTTP 请求埋点、网络在途占比、`--assumed-latency-ms` 请求耗时投影，以及 [性能实测](docs/benchmarks.md) 与原始有效轮次/网络报告 JSON。
+- 重写 `scripts/benchmark.py`：隔离临时缓存/配置、按轮次测量、区分持久缓存冷启动/热磁盘/同进程内存热，并将 incomplete 结果视为失败；新增 HTTP 请求埋点、网络在途占比、`--assumed-latency-ms` 请求耗时投影及 [性能实测](docs/benchmarks.md) 与原始报告 JSON（无埋点 3 个有效轮次 + HTTP 埋点 4 个有效轮次）。
 
 ## [0.2.0] - 2026-12-26
 

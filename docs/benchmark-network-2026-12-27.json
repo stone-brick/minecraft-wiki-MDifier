@@ -1,5 +1,8 @@
 {
-  "measured_at": "2026-12-27T02:38:56+08:00",
+  "measured_on": "2026-12-27",
+  "timezone": "+08:00",
+  "package_version": "0.2.0",
+  "source_commit": "e757593",
   "environment": {
     "platform": "Windows-11-10.0.26200-SP0",
     "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
@@ -17,17 +20,16 @@
       "Minecraft"
     ],
     "lang": "zh",
-    "repeats": 1,
+    "valid_rounds": 4,
+    "attempted_rounds": 4,
+    "instrumentation": "requests.Session.send wrapper: each top-level call wall time, method, retry count; network_busy_seconds is the union of in-flight intervals; busy_share = busy/elapsed.",
     "notes": [
-      "serial/concurrent use a fresh per-batch in-memory cache dict",
-      "cold clears disk and in-process persistent singleton",
-      "warm_disk resets in-process singleton while keeping disk cache",
-      "warm_process reuses the in-process singleton from warm_disk",
-      "timings include live network unless all required templates are cached"
-    ],
-    "isolated_runtime": "temporary cache and XDG_CONFIG_HOME directory, removed after the benchmark process ended",
-    "instrumentation": "requests.Session.send wrapper; each call wall time and overlap intervals; busy share is union of in-flight intervals",
-    "source_base_commit": "ea62935"
+      "Round 1 was the initial single-round instrumented run; rounds 2-4 are the subsequent three-round instrumented run.",
+      "All 20 scenario rows: 5/5 pages converted, failed=[], unresolved=[], retry_count=0.",
+      "network_busy_share is wall-clock coverage by at least one HTTP request, not sum of concurrent request times.",
+      "avg_request_ms includes client DNS/TCP/TLS/transfer and Wiki server processing; it is not pure ping RTT.",
+      "assumed latency is average complete HTTP request wall time; projection keeps measured non-network time (E-U) and effective HTTP concurrency (C) fixed."
+    ]
   },
   "rounds": [
     {
@@ -57,10 +59,11 @@
       "results": 5,
       "failed": [],
       "unresolved": [],
-      "round": 1,
       "scenario": "serial_in_memory",
       "label": "串行（批内共享缓存）",
-      "max_workers": 1
+      "max_workers": 1,
+      "round": 1,
+      "source_run": "first-single-round"
     },
     {
       "elapsed_seconds": 87.587,
@@ -89,10 +92,11 @@
       "results": 5,
       "failed": [],
       "unresolved": [],
-      "round": 1,
       "scenario": "concurrent4_in_memory",
       "label": "并发4（批内共享缓存）",
-      "max_workers": 4
+      "max_workers": 4,
+      "round": 1,
+      "source_run": "first-single-round"
     },
     {
       "elapsed_seconds": 87.658,
@@ -121,10 +125,11 @@
       "results": 5,
       "failed": [],
       "unresolved": [],
-      "round": 1,
       "scenario": "persistent_cold",
       "label": "持久缓存（冷启动）",
-      "max_workers": 4
+      "max_workers": 4,
+      "round": 1,
+      "source_run": "first-single-round"
     },
     {
       "elapsed_seconds": 3.665,
@@ -148,10 +153,11 @@
       "results": 5,
       "failed": [],
       "unresolved": [],
-      "round": 1,
       "scenario": "persistent_warm_disk",
       "label": "持久缓存（热磁盘）",
-      "max_workers": 4
+      "max_workers": 4,
+      "round": 1,
+      "source_run": "first-single-round"
     },
     {
       "elapsed_seconds": 3.675,
@@ -175,236 +181,791 @@
       "results": 5,
       "failed": [],
       "unresolved": [],
-      "round": 1,
       "scenario": "persistent_warm_process",
       "label": "持久缓存（同进程内存热）",
-      "max_workers": 4
+      "max_workers": 4,
+      "round": 1,
+      "source_run": "first-single-round"
+    },
+    {
+      "elapsed_seconds": 119.757,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 170.8414,
+        "avg_request_ms": 547.57,
+        "network_busy_seconds": 117.4995,
+        "network_busy_share": 0.9811,
+        "non_network_seconds": 2.2574,
+        "effective_http_concurrency": 1.454,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 11.5599,
+            "avg_seconds": 2.312
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 159.2815,
+            "avg_seconds": 0.5188
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "max_workers": 1,
+      "round": 2,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 109.145,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 166.1157,
+        "avg_request_ms": 532.42,
+        "network_busy_seconds": 108.0409,
+        "network_busy_share": 0.9899,
+        "non_network_seconds": 1.1038,
+        "effective_http_concurrency": 1.538,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.845,
+            "avg_seconds": 0.969
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 161.2707,
+            "avg_seconds": 0.5253
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "max_workers": 4,
+      "round": 2,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 87.91,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 134.9848,
+        "avg_request_ms": 432.64,
+        "network_busy_seconds": 86.9427,
+        "network_busy_share": 0.989,
+        "non_network_seconds": 0.9668,
+        "effective_http_concurrency": 1.553,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 7.027,
+            "avg_seconds": 1.4054
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 127.9578,
+            "avg_seconds": 0.4168
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "max_workers": 4,
+      "round": 2,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 2.509,
+      "network": {
+        "request_count": 5,
+        "request_seconds_sum": 3.5629,
+        "avg_request_ms": 712.58,
+        "network_busy_seconds": 1.1914,
+        "network_busy_share": 0.4749,
+        "non_network_seconds": 1.3173,
+        "effective_http_concurrency": 2.99,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 3.5629,
+            "avg_seconds": 0.7126
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "max_workers": 4,
+      "round": 2,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 2.491,
+      "network": {
+        "request_count": 5,
+        "request_seconds_sum": 3.5655,
+        "avg_request_ms": 713.09,
+        "network_busy_seconds": 1.1944,
+        "network_busy_share": 0.4795,
+        "non_network_seconds": 1.2964,
+        "effective_http_concurrency": 2.985,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 3.5655,
+            "avg_seconds": 0.7131
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "max_workers": 4,
+      "round": 2,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 86.773,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 129.5545,
+        "avg_request_ms": 415.24,
+        "network_busy_seconds": 85.9385,
+        "network_busy_share": 0.9904,
+        "non_network_seconds": 0.8344,
+        "effective_http_concurrency": 1.508,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 2.1771,
+            "avg_seconds": 0.4354
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 127.3773,
+            "avg_seconds": 0.4149
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "max_workers": 1,
+      "round": 3,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 85.843,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 130.3242,
+        "avg_request_ms": 417.71,
+        "network_busy_seconds": 85.0668,
+        "network_busy_share": 0.991,
+        "non_network_seconds": 0.7759,
+        "effective_http_concurrency": 1.532,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 3.6414,
+            "avg_seconds": 0.7283
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 126.6828,
+            "avg_seconds": 0.4126
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "max_workers": 4,
+      "round": 3,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 107.154,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 163.3182,
+        "avg_request_ms": 523.46,
+        "network_busy_seconds": 106.2857,
+        "network_busy_share": 0.9919,
+        "non_network_seconds": 0.8682,
+        "effective_http_concurrency": 1.537,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.2199,
+            "avg_seconds": 0.844
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 159.0983,
+            "avg_seconds": 0.5182
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "max_workers": 4,
+      "round": 3,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 2.901,
+      "network": {
+        "request_count": 5,
+        "request_seconds_sum": 4.319,
+        "avg_request_ms": 863.79,
+        "network_busy_seconds": 1.5043,
+        "network_busy_share": 0.5186,
+        "non_network_seconds": 1.3966,
+        "effective_http_concurrency": 2.871,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.319,
+            "avg_seconds": 0.8638
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "max_workers": 4,
+      "round": 3,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 2.867,
+      "network": {
+        "request_count": 5,
+        "request_seconds_sum": 4.3199,
+        "avg_request_ms": 863.99,
+        "network_busy_seconds": 1.5037,
+        "network_busy_share": 0.5245,
+        "non_network_seconds": 1.3631,
+        "effective_http_concurrency": 2.873,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.3199,
+            "avg_seconds": 0.864
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "max_workers": 4,
+      "round": 3,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 110.893,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 164.1229,
+        "avg_request_ms": 526.03,
+        "network_busy_seconds": 110.0105,
+        "network_busy_share": 0.992,
+        "non_network_seconds": 0.8829,
+        "effective_http_concurrency": 1.492,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 2.8478,
+            "avg_seconds": 0.5696
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 161.2751,
+            "avg_seconds": 0.5253
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "max_workers": 1,
+      "round": 4,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 106.508,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 161.8251,
+        "avg_request_ms": 518.67,
+        "network_busy_seconds": 105.7433,
+        "network_busy_share": 0.9928,
+        "non_network_seconds": 0.7649,
+        "effective_http_concurrency": 1.53,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.3372,
+            "avg_seconds": 0.8674
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 157.4879,
+            "avg_seconds": 0.513
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "max_workers": 4,
+      "round": 4,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 105.653,
+      "network": {
+        "request_count": 312,
+        "request_seconds_sum": 162.6765,
+        "avg_request_ms": 521.4,
+        "network_busy_seconds": 104.8716,
+        "network_busy_share": 0.9926,
+        "non_network_seconds": 0.7817,
+        "effective_http_concurrency": 1.551,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.2116,
+            "avg_seconds": 0.8423
+          },
+          "POST": {
+            "request_count": 307,
+            "request_seconds_sum": 158.4649,
+            "avg_seconds": 0.5162
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "max_workers": 4,
+      "round": 4,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 2.813,
+      "network": {
+        "request_count": 5,
+        "request_seconds_sum": 4.1333,
+        "avg_request_ms": 826.65,
+        "network_busy_seconds": 1.3162,
+        "network_busy_share": 0.4679,
+        "non_network_seconds": 1.4969,
+        "effective_http_concurrency": 3.14,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.1333,
+            "avg_seconds": 0.8267
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "max_workers": 4,
+      "round": 4,
+      "source_run": "three-round-run"
+    },
+    {
+      "elapsed_seconds": 2.654,
+      "network": {
+        "request_count": 5,
+        "request_seconds_sum": 4.2143,
+        "avg_request_ms": 842.86,
+        "network_busy_seconds": 1.3287,
+        "network_busy_share": 0.5007,
+        "non_network_seconds": 1.3252,
+        "effective_http_concurrency": 3.172,
+        "retry_count": 0,
+        "by_method": {
+          "GET": {
+            "request_count": 5,
+            "request_seconds_sum": 4.2143,
+            "avg_seconds": 0.8429
+          }
+        }
+      },
+      "results": 5,
+      "failed": [],
+      "unresolved": [],
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "max_workers": 4,
+      "round": 4,
+      "source_run": "three-round-run"
     }
   ],
   "summary": [
     {
       "scenario": "serial_in_memory",
       "label": "串行（批内共享缓存）",
-      "median_seconds": 88.65,
-      "min_seconds": 88.65,
-      "max_seconds": 88.65,
+      "runs": 4,
+      "median_seconds": 99.772,
+      "min_seconds": 86.773,
+      "max_seconds": 119.757,
       "speedup_vs_serial": 1.0,
-      "runs": 1,
-      "network": {
-        "request_count_median": 312,
-        "avg_request_ms_median": 413.35,
-        "busy_seconds_median": 86.4829,
-        "busy_share_median": 0.9756,
-        "effective_http_concurrency_median": 1.491
-      }
+      "request_count": 312,
+      "avg_request_ms_median": 470.6,
+      "avg_request_ms_min": 413.35,
+      "avg_request_ms_max": 547.57,
+      "busy_seconds_median": 98.247,
+      "busy_share_median": 0.9857,
+      "busy_share_min": 0.9756,
+      "busy_share_max": 0.992,
+      "non_network_seconds_median": 1.525,
+      "effective_http_concurrency_median": 1.492,
+      "get_avg_ms_median": 534.5,
+      "post_avg_ms_median": 466.9,
+      "retry_count_total": 0
     },
     {
       "scenario": "concurrent4_in_memory",
       "label": "并发4（批内共享缓存）",
-      "median_seconds": 87.587,
-      "min_seconds": 87.587,
-      "max_seconds": 87.587,
-      "speedup_vs_serial": 1.01,
-      "runs": 1,
-      "network": {
-        "request_count_median": 312,
-        "avg_request_ms_median": 416.09,
-        "busy_seconds_median": 85.8076,
-        "busy_share_median": 0.9797,
-        "effective_http_concurrency_median": 1.513
-      }
+      "runs": 4,
+      "median_seconds": 97.047,
+      "min_seconds": 85.843,
+      "max_seconds": 109.145,
+      "speedup_vs_serial": 1.03,
+      "request_count": 312,
+      "avg_request_ms_median": 468.2,
+      "avg_request_ms_min": 416.09,
+      "avg_request_ms_max": 532.42,
+      "busy_seconds_median": 95.775,
+      "busy_share_median": 0.9905,
+      "busy_share_min": 0.9797,
+      "busy_share_max": 0.9928,
+      "non_network_seconds_median": 0.94,
+      "effective_http_concurrency_median": 1.531,
+      "get_avg_ms_median": 866.2,
+      "post_avg_ms_median": 462.8,
+      "retry_count_total": 0
     },
     {
       "scenario": "persistent_cold",
       "label": "持久缓存（冷启动）",
-      "median_seconds": 87.658,
+      "runs": 4,
+      "median_seconds": 96.781,
       "min_seconds": 87.658,
-      "max_seconds": 87.658,
-      "speedup_vs_serial": 1.01,
-      "runs": 1,
-      "network": {
-        "request_count_median": 312,
-        "avg_request_ms_median": 417.73,
-        "busy_seconds_median": 85.916,
-        "busy_share_median": 0.9801,
-        "effective_http_concurrency_median": 1.517
-      }
+      "max_seconds": 107.154,
+      "speedup_vs_serial": 1.03,
+      "request_count": 312,
+      "avg_request_ms_median": 477.0,
+      "avg_request_ms_min": 417.73,
+      "avg_request_ms_max": 523.46,
+      "busy_seconds_median": 95.907,
+      "busy_share_median": 0.9905,
+      "busy_share_min": 0.9801,
+      "busy_share_max": 0.9926,
+      "non_network_seconds_median": 0.917,
+      "effective_http_concurrency_median": 1.544,
+      "get_avg_ms_median": 852.8,
+      "post_avg_ms_median": 466.5,
+      "retry_count_total": 0
     },
     {
       "scenario": "persistent_warm_disk",
       "label": "持久缓存（热磁盘）",
-      "median_seconds": 3.665,
-      "min_seconds": 3.665,
+      "runs": 4,
+      "median_seconds": 2.857,
+      "min_seconds": 2.509,
       "max_seconds": 3.665,
-      "speedup_vs_serial": 24.19,
-      "runs": 1,
-      "network": {
-        "request_count_median": 5,
-        "avg_request_ms_median": 877.56,
-        "busy_seconds_median": 1.4108,
-        "busy_share_median": 0.3849,
-        "effective_http_concurrency_median": 3.11
-      }
+      "speedup_vs_serial": 34.92,
+      "request_count": 5,
+      "avg_request_ms_median": 845.2,
+      "avg_request_ms_min": 712.58,
+      "avg_request_ms_max": 877.56,
+      "busy_seconds_median": 1.364,
+      "busy_share_median": 0.4714,
+      "busy_share_min": 0.3849,
+      "busy_share_max": 0.5186,
+      "non_network_seconds_median": 1.447,
+      "effective_http_concurrency_median": 3.05,
+      "get_avg_ms_median": 845.2,
+      "post_avg_ms_median": null,
+      "retry_count_total": 0
     },
     {
       "scenario": "persistent_warm_process",
       "label": "持久缓存（同进程内存热）",
-      "median_seconds": 3.675,
-      "min_seconds": 3.675,
+      "runs": 4,
+      "median_seconds": 2.76,
+      "min_seconds": 2.491,
       "max_seconds": 3.675,
-      "speedup_vs_serial": 24.12,
-      "runs": 1,
-      "network": {
-        "request_count_median": 5,
-        "avg_request_ms_median": 879.85,
-        "busy_seconds_median": 1.4117,
-        "busy_share_median": 0.3842,
-        "effective_http_concurrency_median": 3.116
-      }
+      "speedup_vs_serial": 36.14,
+      "request_count": 5,
+      "avg_request_ms_median": 853.4,
+      "avg_request_ms_min": 713.09,
+      "avg_request_ms_max": 879.85,
+      "busy_seconds_median": 1.37,
+      "busy_share_median": 0.4901,
+      "busy_share_min": 0.3842,
+      "busy_share_max": 0.5245,
+      "non_network_seconds_median": 1.344,
+      "effective_http_concurrency_median": 3.05,
+      "get_avg_ms_median": 853.5,
+      "post_avg_ms_median": null,
+      "retry_count_total": 0
     }
   ],
   "projections": [
     {
-      "assumed_avg_request_ms": 100.0,
+      "assumed_avg_request_ms": 100,
       "scenarios": [
         {
           "scenario": "serial_in_memory",
           "label": "串行（批内共享缓存）",
-          "measured_median_seconds": 88.65,
-          "projected_seconds": 23.09
+          "measured_median_seconds": 99.772,
+          "projected_seconds": 22.44,
+          "per_round_projected_median_seconds": 22.44,
+          "per_round_projected_min_seconds": 21.52,
+          "per_round_projected_max_seconds": 23.72
         },
         {
           "scenario": "concurrent4_in_memory",
           "label": "并发4（批内共享缓存）",
-          "measured_median_seconds": 87.587,
-          "projected_seconds": 22.4
+          "measured_median_seconds": 97.047,
+          "projected_seconds": 21.65,
+          "per_round_projected_median_seconds": 21.27,
+          "per_round_projected_min_seconds": 21.14,
+          "per_round_projected_max_seconds": 22.4
         },
         {
           "scenario": "persistent_cold",
           "label": "持久缓存（冷启动）",
-          "measured_median_seconds": 87.658,
-          "projected_seconds": 22.31
+          "measured_median_seconds": 96.781,
+          "projected_seconds": 21.08,
+          "per_round_projected_median_seconds": 21.11,
+          "per_round_projected_min_seconds": 20.9,
+          "per_round_projected_max_seconds": 22.31
         },
         {
           "scenario": "persistent_warm_disk",
           "label": "持久缓存（热磁盘）",
-          "measured_median_seconds": 3.665,
-          "projected_seconds": 2.41
+          "measured_median_seconds": 2.857,
+          "projected_seconds": 1.66,
+          "per_round_projected_median_seconds": 1.61,
+          "per_round_projected_min_seconds": 1.48,
+          "per_round_projected_max_seconds": 2.41
         },
         {
           "scenario": "persistent_warm_process",
           "label": "持久缓存（同进程内存热）",
-          "measured_median_seconds": 3.675,
-          "projected_seconds": 2.42
+          "measured_median_seconds": 2.76,
+          "projected_seconds": 1.55,
+          "per_round_projected_median_seconds": 1.51,
+          "per_round_projected_min_seconds": 1.46,
+          "per_round_projected_max_seconds": 2.42
         }
       ]
     },
     {
-      "assumed_avg_request_ms": 250.0,
+      "assumed_avg_request_ms": 250,
       "scenarios": [
         {
           "scenario": "serial_in_memory",
           "label": "串行（批内共享缓存）",
-          "measured_median_seconds": 88.65,
-          "projected_seconds": 54.48
+          "measured_median_seconds": 99.772,
+          "projected_seconds": 53.8,
+          "per_round_projected_median_seconds": 53.82,
+          "per_round_projected_min_seconds": 52.56,
+          "per_round_projected_max_seconds": 55.9
         },
         {
           "scenario": "concurrent4_in_memory",
           "label": "并发4（批内共享缓存）",
-          "measured_median_seconds": 87.587,
-          "projected_seconds": 53.33
+          "measured_median_seconds": 97.047,
+          "projected_seconds": 52.22,
+          "per_round_projected_median_seconds": 51.78,
+          "per_round_projected_min_seconds": 51.69,
+          "per_round_projected_max_seconds": 53.33
         },
         {
           "scenario": "persistent_cold",
           "label": "持久缓存（冷启动）",
-          "measured_median_seconds": 87.658,
-          "projected_seconds": 53.16
+          "measured_median_seconds": 96.781,
+          "projected_seconds": 51.39,
+          "per_round_projected_median_seconds": 51.4,
+          "per_round_projected_min_seconds": 51.07,
+          "per_round_projected_max_seconds": 53.16
         },
         {
           "scenario": "persistent_warm_disk",
           "label": "持久缓存（热磁盘）",
-          "measured_median_seconds": 3.665,
-          "projected_seconds": 2.66
+          "measured_median_seconds": 2.857,
+          "projected_seconds": 1.9,
+          "per_round_projected_median_seconds": 1.86,
+          "per_round_projected_min_seconds": 1.74,
+          "per_round_projected_max_seconds": 2.66
         },
         {
           "scenario": "persistent_warm_process",
           "label": "持久缓存（同进程内存热）",
-          "measured_median_seconds": 3.675,
-          "projected_seconds": 2.66
+          "measured_median_seconds": 2.76,
+          "projected_seconds": 1.8,
+          "per_round_projected_median_seconds": 1.76,
+          "per_round_projected_min_seconds": 1.72,
+          "per_round_projected_max_seconds": 2.66
         }
       ]
     },
     {
-      "assumed_avg_request_ms": 500.0,
+      "assumed_avg_request_ms": 500,
       "scenarios": [
         {
           "scenario": "serial_in_memory",
           "label": "串行（批内共享缓存）",
-          "measured_median_seconds": 88.65,
-          "projected_seconds": 106.79
+          "measured_median_seconds": 99.772,
+          "projected_seconds": 106.08,
+          "per_round_projected_median_seconds": 106.12,
+          "per_round_projected_min_seconds": 104.28,
+          "per_round_projected_max_seconds": 109.55
         },
         {
           "scenario": "concurrent4_in_memory",
           "label": "并发4（批内共享缓存）",
-          "measured_median_seconds": 87.587,
-          "projected_seconds": 104.89
+          "measured_median_seconds": 97.047,
+          "projected_seconds": 103.17,
+          "per_round_projected_median_seconds": 102.66,
+          "per_round_projected_min_seconds": 102.53,
+          "per_round_projected_max_seconds": 104.89
         },
         {
           "scenario": "persistent_cold",
           "label": "持久缓存（冷启动）",
-          "measured_median_seconds": 87.658,
-          "projected_seconds": 104.58
+          "measured_median_seconds": 96.781,
+          "projected_seconds": 101.91,
+          "per_round_projected_median_seconds": 101.89,
+          "per_round_projected_min_seconds": 101.36,
+          "per_round_projected_max_seconds": 104.58
         },
         {
           "scenario": "persistent_warm_disk",
           "label": "持久缓存（热磁盘）",
-          "measured_median_seconds": 3.665,
-          "projected_seconds": 3.06
+          "measured_median_seconds": 2.857,
+          "projected_seconds": 2.31,
+          "per_round_projected_median_seconds": 2.28,
+          "per_round_projected_min_seconds": 2.15,
+          "per_round_projected_max_seconds": 3.06
         },
         {
           "scenario": "persistent_warm_process",
           "label": "持久缓存（同进程内存热）",
-          "measured_median_seconds": 3.675,
-          "projected_seconds": 3.07
+          "measured_median_seconds": 2.76,
+          "projected_seconds": 2.21,
+          "per_round_projected_median_seconds": 2.18,
+          "per_round_projected_min_seconds": 2.11,
+          "per_round_projected_max_seconds": 3.07
         }
       ]
     },
     {
-      "assumed_avg_request_ms": 1000.0,
+      "assumed_avg_request_ms": 1000,
       "scenarios": [
         {
           "scenario": "serial_in_memory",
           "label": "串行（批内共享缓存）",
-          "measured_median_seconds": 88.65,
-          "projected_seconds": 211.42
+          "measured_median_seconds": 99.772,
+          "projected_seconds": 210.64,
+          "per_round_projected_median_seconds": 210.71,
+          "per_round_projected_min_seconds": 207.73,
+          "per_round_projected_max_seconds": 216.84
         },
         {
           "scenario": "concurrent4_in_memory",
           "label": "并发4（批内共享缓存）",
-          "measured_median_seconds": 87.587,
-          "projected_seconds": 207.99
+          "measured_median_seconds": 97.047,
+          "projected_seconds": 205.06,
+          "per_round_projected_median_seconds": 204.56,
+          "per_round_projected_min_seconds": 203.96,
+          "per_round_projected_max_seconds": 207.99
         },
         {
           "scenario": "persistent_cold",
           "label": "持久缓存（冷启动）",
-          "measured_median_seconds": 87.658,
-          "projected_seconds": 207.41
+          "measured_median_seconds": 96.781,
+          "projected_seconds": 202.95,
+          "per_round_projected_median_seconds": 202.9,
+          "per_round_projected_min_seconds": 201.87,
+          "per_round_projected_max_seconds": 207.41
         },
         {
           "scenario": "persistent_warm_disk",
           "label": "持久缓存（热磁盘）",
-          "measured_median_seconds": 3.665,
-          "projected_seconds": 3.86
+          "measured_median_seconds": 2.857,
+          "projected_seconds": 3.13,
+          "per_round_projected_median_seconds": 3.11,
+          "per_round_projected_min_seconds": 2.99,
+          "per_round_projected_max_seconds": 3.86
         },
         {
           "scenario": "persistent_warm_process",
           "label": "持久缓存（同进程内存热）",
-          "measured_median_seconds": 3.675,
-          "projected_seconds": 3.87
+          "measured_median_seconds": 2.76,
+          "projected_seconds": 3.03,
+          "per_round_projected_median_seconds": 3.04,
+          "per_round_projected_min_seconds": 2.9,
+          "per_round_projected_max_seconds": 3.87
         }
       ]
     }
   ],
-  "assumed_latency_ms_note": "assumed_latency_ms is the average wall time of one client HTTP request (includes DNS/TLS/network and server think time); projection keeps measured non-network time and effective HTTP concurrency fixed.",
-  "interpretation_note": "avg_request_ms is total client HTTP request wall time including server processing and transfer, not pure RTT. busy share is wall-clock union of request intervals. One instrumented round; see docs/benchmarks.md."
+  "assumed_latency_ms_note": "Assumed value is average complete client HTTP request wall time (includes DNS/TLS/network/server processing), not ping RTT. Projected values use summary medians for E-U, request_count, effective concurrency."
 }
