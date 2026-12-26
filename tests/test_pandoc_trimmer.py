@@ -5,7 +5,12 @@ from unittest.mock import MagicMock
 import pypandoc
 
 from minecraft_wiki_mdifier.pandoc_trimmer import (
+    _expand_row_templates,
+    _protect_block_templates,
     _protect_table_templates,
+    _replace_magic_templates,
+    _resolve_language_markup,
+    _restore_block_templates,
     _restore_table_templates,
     _unwrap_tc_templates,
     wikitext_to_format,
@@ -785,6 +790,97 @@ class TestRenderedVariantHtml:
 
 
 class TestTableTemplateProtection:
+    def test_expandtemplates_language_markup_uses_lang(self):
+        text = "-{}-/{{cmd}} -{zh-cn:刻分析器;zh-tw:刻點分析器;}-"
+        assert _resolve_language_markup(text, "zh") == "/{{cmd}} 刻分析器"
+        assert _resolve_language_markup("-{}-/x", "zh") == "/x"
+
+    def test_multiline_block_template_with_nested_if_is_protected_and_restored(self):
+        wikitext = (
+            "{{italic title}}\n"
+            "{{Infobox program\n| title = Java\n"
+            "{{#if: {{v|java-snap}} | * snapshot | * release }}\n"
+            "| notes = text\n}}\n\nafter\n"
+        )
+        prepared, placeholders = _protect_block_templates(wikitext)
+        assert "{{Infobox program" not in prepared
+        assert "{{italic title}}" not in prepared
+        assert len(placeholders) == 2
+        assert any(call.startswith("{{Infobox program") for call in placeholders.values())
+        expander = MagicMock()
+        expander.expand.return_value = {
+            "html": "<table><tr><td>Title</td><td>Java</td></tr></table>",
+            "text": "Title Java",
+            "format": "table",
+            "table": [["Title", "Java"]],
+        }
+        token = next(token for token, call in placeholders.items() if call.startswith("{{Infobox"))
+        rendered_expander = MagicMock()
+        rendered_expander.expand.side_effect = lambda call, title: (
+            {
+                "html": "<p>italic</p>",
+                "text": "italic",
+                "format": "text",
+            }
+            if call == "{{italic title}}"
+            else expander.expand.return_value
+        )
+        restored = _restore_block_templates(
+            f"before\n\n{token}\n\nafter\n",
+            placeholders,
+            rendered_expander,
+            "Java Edition",
+            "en",
+        )
+        assert token not in restored
+        assert "| Title | Java |" in restored
+        assert "{{Infobox program" not in restored
+
+    def test_magic_templates_are_replaced_but_code_is_preserved(self):
+        wikitext = "A {{-}} B {{'}} C {{=}} D {{!}} E <nowiki>{{!}}</nowiki> <code>{{=}}</code>"
+        result = _replace_magic_templates(wikitext)
+        assert result.startswith("A  B ' C = D | E ")
+        assert "<nowiki>{{!}}</nowiki>" in result
+        assert "<code>{{=}}</code>" in result
+
+    def test_magic_pipe_lets_nested_main_template_be_parsed_as_template(self):
+        text = "{{main|红石电路/充能与激活{{!}}充能与激活}}"
+        assert _replace_magic_templates(text) == "{{main|红石电路/充能与激活|充能与激活}}"
+
+    def test_multiline_table_template_is_protected(self):
+        wikitext = (
+            '{| class="wikitable"\n! A !! B\n|-\n| {{Schematic|size=25\n'
+            "||rW||rW||\n}}\n| x || y\n|}"
+        )
+        prepared, placeholders = _protect_table_templates(wikitext)
+        assert "{{Schematic" not in prepared
+        assert len(placeholders) == 1
+        call = next(iter(placeholders.values()))
+        assert call.startswith("{{Schematic|size=25") and call.endswith("}}")
+
+    def test_row_generating_template_is_expanded_before_protection(self):
+        wikitext = (
+            '{| class="wikitable"\n! A !! B\n|-\n| x || y\n|-\n'
+            "{{CommandRow|cmd|description\n|player=1}}\n|}"
+        )
+
+        class FakeExpander:
+            def __init__(self):
+                self.calls = []
+
+            def expand_wikitext_batch(self, calls, page_title):
+                self.calls.append((calls, page_title))
+                return {calls[0]: "|-\n| cmd || description"}
+
+        expander = FakeExpander()
+        expanded = _expand_row_templates(wikitext, expander, "命令")
+        assert "{{CommandRow" not in expanded
+        assert "| cmd || description" in expanded
+        assert expander.calls[0][1] == "命令"
+        # 展开后的表格行已经合法，不再有需要保护的单元格模板。
+        _, placeholders = _protect_table_templates(expanded)
+        assert placeholders == {}
+
     def test_tc_cell_attributes_are_unwrapped_to_native_cell_content(self):
         wikitext = (
             '{| class="wikitable"\n|-\n'

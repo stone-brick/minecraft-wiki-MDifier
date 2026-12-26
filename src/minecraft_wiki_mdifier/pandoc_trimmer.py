@@ -141,6 +141,109 @@ def _split_template_arguments(template_call: str) -> list[str]:
     return parts
 
 
+def _wikitext_protected_ranges(wikitext: str) -> list[tuple[int, int]]:
+    """代码、注释和 nowiki 等不应展开模板的区域。"""
+    pattern = re.compile(
+        r"<!--.*?-->|<nowiki\b[^>]*>.*?</nowiki>|<pre\b[^>]*>.*?</pre>|"
+        r"<code\b[^>]*>.*?</code>|<syntaxhighlight\b[^>]*>.*?</syntaxhighlight>",
+        re.DOTALL | re.IGNORECASE,
+    )
+    return [(match.start(), match.end()) for match in pattern.finditer(wikitext)]
+
+
+def _inside_ranges(position: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in ranges)
+
+
+def _replace_magic_templates(wikitext: str) -> str:
+    """在进 Pandoc 前精确替换不生成 HTML 的魔术模板。"""
+    protected = _wikitext_protected_ranges(wikitext)
+    pattern = re.compile(r"\{\{\s*(!|=|\\?'|-)\s*\}\}")
+
+    def replace(match: re.Match) -> str:
+        if _inside_ranges(match.start(), protected):
+            return match.group(0)
+        name = match.group(1).strip()
+        if name == "-":
+            return ""
+        if name in ("'", "\\'"):
+            return "'"
+        if name == "!":
+            return "|"
+        return name
+
+    return pattern.sub(replace, wikitext)
+
+
+def _table_regions(wikitext: str) -> list[tuple[int, int]]:
+    """返回成对 ``{|`` … ``|}`` 表格区域的字符区间（支持嵌套）。"""
+    stack: list[int] = []
+    regions: list[tuple[int, int]] = []
+    offset = 0
+    for raw_line in wikitext.splitlines(keepends=True):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("{|"):
+            stack.append(offset)
+        if stripped.startswith("|}") and stack:
+            start = stack.pop()
+            if not stack:
+                regions.append((start, offset + len(raw_line)))
+        offset += len(raw_line)
+    return regions
+
+
+def _expand_row_templates(
+    wikitext: str, expander: TemplateExpander, page_title: str, lang: str = "zh"
+) -> str:
+    """把表格区域中位于行首的整行模板批量展开成 wikitext 行。"""
+    regions = _table_regions(wikitext)
+    protected = _wikitext_protected_ranges(wikitext)
+    candidates: list[tuple[int, int, str]] = []
+    for start, end in _find_inline_template_spans(wikitext):
+        if not _inside_ranges(start, regions) or _inside_ranges(start, protected):
+            continue
+        line_start = wikitext.rfind("\n", 0, start) + 1
+        if wikitext[line_start:start].strip():
+            continue
+        candidates.append((start, end, wikitext[start:end]))
+    if not candidates:
+        return wikitext
+    try:
+        expanded = expander.expand_wikitext_batch([call for _, _, call in candidates], page_title)
+    except Exception:
+        return wikitext
+    for start, end, call in reversed(candidates):
+        replacement = expanded.get(call)
+        if replacement is not None:
+            wikitext = (
+                wikitext[:start] + _resolve_language_markup(replacement, lang) + wikitext[end:]
+            )
+    return wikitext
+
+
+def _resolve_language_markup(wikitext: str, lang: str) -> str:
+    """解析 expandtemplates 返回的简单语言转换标记，去掉空转换标记。"""
+    pattern = re.compile(r"-\{([^{}]*)\}-")
+    preferred = "zh-cn" if lang == "zh" else lang
+
+    def replace(match: re.Match) -> str:
+        body = match.group(1).strip()
+        if not body:
+            return ""
+        pairs: list[tuple[str, str]] = []
+        for part in body.split(";"):
+            if ":" in part:
+                code, value = part.split(":", 1)
+                pairs.append((code.strip().lower(), value))
+        for candidate in (preferred, "zh-cn", "zh-hans", "zh"):
+            for code, value in pairs:
+                if code == candidate:
+                    return value
+        return pairs[0][1] if pairs else body
+
+    return pattern.sub(replace, wikitext)
+
+
 def _unwrap_tc_templates(wikitext: str) -> str:
     """把表格单元格中的 {{tc|class|content}} 还原成原生单元格内容。
 
@@ -177,30 +280,22 @@ def _unwrap_tc_templates(wikitext: str) -> str:
 
 
 def _protect_table_templates(wikitext: str) -> tuple[str, dict[str, str]]:
-    """用安全占位符保护表格单元格内的模板，避免 Pandoc 静默丢弃或报错。"""
-    lines = wikitext.splitlines(keepends=True)
-    output: list[str] = []
+    """用安全占位符保护表格内的模板（含跨行模板），避免丢弃或解析失败。"""
+    regions = _table_regions(wikitext)
+    protected = _wikitext_protected_ranges(wikitext)
     placeholders: dict[str, str] = {}
-    table_depth = 0
-    for raw_line in lines:
-        line = raw_line.rstrip("\r\n")
-        ending = raw_line[len(line) :]
-        stripped = line.lstrip()
-        if stripped.startswith("{|"):
-            table_depth += 1
-        elif table_depth > 0 and stripped[:1] in ("|", "!") and "{{" in line:
-            spans = _find_inline_template_spans(line)
-            for start, end in reversed(spans):
-                token = f"MDIFIERCELLTEMPLATE{len(placeholders):04d}TOKEN"
-                placeholders[token] = line[start:end]
-                # 两侧留空格，避免与紧邻的 [[wiki link]] 合并导致 Pandoc
-                # 把 token 拆进 <a> 标签内部。
-                line = line[:start] + f" {token} " + line[end:]
-            raw_line = line + ending
-        output.append(raw_line)
-        if stripped.startswith("|}"):
-            table_depth = max(0, table_depth - 1)
-    return "".join(output), placeholders
+    for start, end in reversed(_find_inline_template_spans(wikitext)):
+        if not _inside_ranges(start, regions) or _inside_ranges(start, protected):
+            continue
+        line_start = wikitext.rfind("\n", 0, start) + 1
+        if not wikitext[line_start:start].strip():
+            # 行首模板应生成整行；若 expandtemplates 失败而残留，不能塞进单元格 token。
+            continue
+        token = f"MDIFIERCELLTEMPLATE{len(placeholders):04d}TOKEN"
+        placeholders[token] = wikitext[start:end]
+        # 两侧留空格，避免与紧邻的 [[wiki link]] 合并。
+        wikitext = wikitext[:start] + f" {token} " + wikitext[end:]
+    return wikitext, placeholders
 
 
 def _restore_table_templates(
@@ -228,6 +323,52 @@ def _restore_table_templates(
             notify_unresolved(template_call)
             rendered = template_call
         text = text.replace(token, rendered)
+    return text
+
+
+def _protect_block_templates(wikitext: str) -> tuple[str, dict[str, str]]:
+    """保护表格外独占行起始的顶层模板。
+
+    Pandoc 会把含有行首嵌套模板（如 ``{{#if:…}}``）的大 Infobox 截断成多个
+    raw block，也会漏掉 ``{{/ED}}`` 这类以符号开头的模板名；先整体占位，
+    再由现有模板渲染器一次性渲染。
+    """
+    regions = _table_regions(wikitext)
+    protected = _wikitext_protected_ranges(wikitext)
+    placeholders: dict[str, str] = {}
+    for start, end in reversed(_find_inline_template_spans(wikitext)):
+        if _inside_ranges(start, regions) or _inside_ranges(start, protected):
+            continue
+        call = wikitext[start:end]
+        line_start = wikitext.rfind("\n", 0, start) + 1
+        if wikitext[line_start:start].strip():
+            continue
+        token = f"MDIFIERBLOCKTEMPLATE{len(placeholders):04d}TOKEN"
+        placeholders[token] = call
+        wikitext = wikitext[:start] + f"\n\n{token}\n\n" + wikitext[end:]
+    return wikitext, placeholders
+
+
+def _restore_block_templates(
+    text: str,
+    placeholders: dict[str, str],
+    expander: TemplateExpander,
+    page_title: str,
+    lang: str,
+) -> str:
+    for token, template_call in placeholders.items():
+        try:
+            expanded = expander.expand(template_call, page_title)
+            expanded_text = expanded.get("text", "")
+            if expanded_text.startswith("[[:Template:") and expanded_text.endswith("]]"):
+                notify_unresolved(template_call)
+                rendered = template_call
+            else:
+                rendered = _render_template_to_markdown(expanded, lang)
+        except Exception:
+            notify_unresolved(template_call)
+            rendered = template_call
+        text = text.replace(token, f"\n\n{rendered}\n\n")
     return text
 
 
@@ -273,14 +414,18 @@ def wikitext_to_format(
         # pypandoc 预处理：raw_attribute 保留无法处理的模板为 {=mediawiki} 块。
         # 表格单元格中的模板先改成安全占位符：Pandoc 会静默丢弃它们，且
         # {{tc|…}} 生成“属性 | 内容”的写法会直接触发解析错误。
-        prepared_wikitext = _unwrap_tc_templates(wikitext)
+        prepared_wikitext = _replace_magic_templates(wikitext)
+        prepared_wikitext = _expand_row_templates(prepared_wikitext, expander, page_title, lang)
+        prepared_wikitext = _unwrap_tc_templates(prepared_wikitext)
         prepared_wikitext, table_templates = _protect_table_templates(prepared_wikitext)
+        prepared_wikitext, block_templates = _protect_block_templates(prepared_wikitext)
         result = pypandoc.convert_text(
             prepared_wikitext,
             f"{output_format}+raw_attribute",
             format="mediawiki",
         )
         result = _restore_table_templates(result, table_templates, expander, page_title, lang)
+        result = _restore_block_templates(result, block_templates, expander, page_title, lang)
         # 替换 {=mediawiki} 块为渲染后的 Markdown
         return _replace_mediawiki_blocks(result, expander, page_title, lang)
     finally:

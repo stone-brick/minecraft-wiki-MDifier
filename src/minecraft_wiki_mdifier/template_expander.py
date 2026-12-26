@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import threading
 from concurrent.futures import Future
 
@@ -124,3 +125,41 @@ class TemplateExpander:
             raise WikiAPIError(f"模板展开响应缺少 parse.text: {template_call}") from exc
 
         return self.parser.parse_expanded_html(html, template_call)
+
+    def expand_wikitext_batch(
+        self, template_calls: list[str], page_title: str | None = None
+    ) -> dict[str, str]:
+        """一次 expandtemplates 请求展开多个生成表格行的模板为 wikitext。"""
+        unique_calls = list(dict.fromkeys(template_calls))
+        if not unique_calls:
+            return {}
+        chunks = []
+        for index, call in enumerate(unique_calls):
+            chunks.append(f"MDIFIEREXPAND{index:04d}START\n{call}\nMDIFIEREXPAND{index:04d}END")
+        params = {
+            "action": "expandtemplates",
+            "text": "\n".join(chunks),
+            "prop": "wikitext",
+            "format": "json",
+            "variant": self.variant,
+        }
+        if page_title:
+            params["title"] = page_title
+        resp = self.session.post(self.api_url, data=params, timeout=60)
+        try:
+            resp.raise_for_status()
+            data = resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise WikiAPIError(f"展开表格模板请求失败: {exc}") from exc
+        if data.get("error"):
+            raise WikiAPIError(f"展开表格模板 API 错误: {data['error']}")
+        expanded = data.get("expandtemplates", {}).get("wikitext")
+        if not isinstance(expanded, str):
+            raise WikiAPIError("展开表格模板响应缺少 expandtemplates.wikitext")
+        result: dict[str, str] = {}
+        for index, call in enumerate(unique_calls):
+            pattern = rf"MDIFIEREXPAND{index:04d}START\s*(.*?)\s*MDIFIEREXPAND{index:04d}END"
+            match = re.search(pattern, expanded, re.DOTALL)
+            if match:
+                result[call] = match.group(1)
+        return result

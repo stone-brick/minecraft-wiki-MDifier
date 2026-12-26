@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 中文非默认变体（`zh-tw`、`zh-hk` 等）改用 MediaWiki 官方按 variant 渲染的整页 HTML 与专用清理管线，正文、标题、链接标签和模板保持一致；默认 `zh-cn` 的 wikitext 路径不变。
 - 重构渲染层：新增显式 `DocumentKind`/`DocumentOrigin` 与 `RenderOutput`，拆分 wikitext 与整页 HTML 两条 pipeline；纯模板 HTML 解析移入 `rendering/html_extraction.py`，模板渲染器、上下文和 Markdown 工具独立成模块。HTML 变体不再无意义地加载或写模板缓存。
 - 修复 Pandoc 无法解析含 `{{tc|…}}` 的表格单元格导致英文/日文 `Enchanting` 整页失败的问题；表格内模板改用占位符保护，避免被 Pandoc 静默丢弃。
+- 新增 Pandoc 输出后的块级 HTML 归一化：带属性/跨行列的 HTML 表格转为 GFM 表格，`figure/img` 转为 Markdown 图片，布局 `div/section` 去除；保留代码示例和 `<br/>` 等行内标签。
+- 修复魔术模板与多行表格模板残留：精确处理 `{{!}}`/`{{=}}`/`{{\'}}`/`{{-}}`，批量展开 `CommandRow` 等行首表格行模板及语言转换标记，整块保护含嵌套 `{{#if:…}}` 的多行 Infobox，并覆盖 `{{/ED}}` 单行块模板。
 
 ### Removed
 

@@ -33,6 +33,7 @@
 - URL 相对目标通过 `rendering.markdown_utils.rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
 - `_replace_mediawiki_blocks` 在单个模板展开/渲染异常或返回 `[[:Template:…]]` 时保留原始占位符，并通过 `rendering.template_context.notify_unresolved` 把模板名记入当前 `WikitextPipeline`；因此 `unresolved_templates`/`BatchConvertResult.unresolved` 可用于诊断，`failed` 只表示整页任务异常。
 - 进入 Pandoc 前，表格单元格里的模板会改为安全占位符并在转换后还原渲染；`{{tc|class|content}}` 会还原为原生单元格内容。这样避免 Pandoc 丢弃单元格模板，也避免“属性后跟模板”的 MediaWiki 写法触发解析失败。
+- 进入 Pandoc 前还会精确替换 `{{!}}`、`{{=}}`、`{{\'}}`、`{{-}}` 等魔术模板（保护 comment/nowiki/code/pre）；表格内独占行首的整行模板先通过一次 `action=expandtemplates` 批量展开为 wikitext，再解析结果里的简繁转换标记。所有行首顶层块模板先整体占位、展开后再交给模板渲染器，避免 Pandoc 截断含 `{{#if:…}}` 的大 Infobox，并覆盖 `{{/ED}}` 这类符号开头模板名。
 
 ### 中文地区变体
 
@@ -59,6 +60,7 @@
 | `rendering/template_renderers.py` | 模板专用渲染器、格式分发与通用 HTML 模板输出 |
 | `rendering/template_context.py` | wikitext 模板渲染的 contextvar 标记/unresolved 上下文 |
 | `rendering/markdown_utils.py` | GFM 表格、Wiki URL 补全与 MediaWiki 残留清理 |
+| `rendering/raw_html_cleanup.py` | wikitext 输出后处理：把 Pandoc/模板产生的块级 HTML 表格、figure 归一化为 Markdown，保护 fenced/inline code |
 | `template_expander.py` | 模板请求、缓存与 single-flight；调用纯 HTML 解析器 |
 | `wiki.py` | `LANG_CONFIG`、URL 解析、`WikiFetcher`；默认 wikitext、中文变体官方渲染 HTML、重定向解析、HTML 降级、opensearch 搜索（limit/timeout/异常包装） |
 | `cache.py` | 模板结果持久缓存：原时间戳 TTL、原子替换、合并写入、prune、统计 |

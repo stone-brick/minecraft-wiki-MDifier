@@ -6,6 +6,7 @@ import threading
 
 from minecraft_wiki_mdifier import pandoc_trimmer
 from minecraft_wiki_mdifier.documents import RenderOptions, RenderOutput
+from minecraft_wiki_mdifier.rendering.raw_html_cleanup import normalize_raw_html
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 from minecraft_wiki_mdifier.wiki import WikiPage
 
@@ -36,6 +37,7 @@ class WikitextPipeline:
             marker_close=options.marker_close,
             on_unresolved=self._record_unresolved,
         )
+        markdown = normalize_raw_html(markdown, options.lang, self.expander.parser)
         return RenderOutput(
             markdown=markdown,
             unresolved=self.unresolved_templates,
