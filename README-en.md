@@ -55,17 +55,17 @@ mdifier's approach:
 - Clean HTML redundant attributes while preserving semantic structure
 - Cache template expansion results to reduce API calls
 
-> **Performance reference (2026-12-27)**: measured with five Chinese pages on Windows 11 / Python 3.13.14 / Pandoc 3.10. Using the common assumption that one complete HTTP request averages **250ms** (including server processing, not pure RTT), median projections from four HTTP-instrumented rounds are:
+> **Performance reference (2026-12-27)**: five Chinese pages, Windows 11 / Python 3.13.14 / Pandoc 3.10. Using the common assumption that one complete HTTP request averages **250ms** (including server processing, not pure RTT), the four HTTP-instrumented rounds give these **speed multipliers relative to serial** (serial = 1.00x, higher is faster):
 >
-> | Scenario | Estimated time |
+> | Scenario | Speed vs. serial |
 > | --- | ---: |
-> | Serial (per-batch shared cache) | 53.8s |
-> | 4 fetch workers (per-batch shared cache) | 52.2s |
-> | Persistent cache (cold start) | 51.4s |
-> | Persistent cache (warm disk) | 1.9s |
-> | Persistent cache (same-process memory warm) | 1.8s |
+> | Serial (per-batch shared cache) | 1.00x |
+> | 4 fetch workers (per-batch shared cache) | 1.03x |
+> | Persistent cache (cold start) | 1.05x |
+> | Persistent cache (warm disk) | 28.3x |
+> | Persistent cache (same-process memory warm) | 29.9x |
 >
-> The 250ms value is an assumption for this reference, not a measured network latency. The model keeps measured non-network time and effective HTTP concurrency. In the four instrumented rounds the average complete HTTP request took about 468–477ms for cold runs and 845–853ms for warm page GETs; about 99% of cold wall time had an HTTP request in flight. Recalculate with `--assumed-latency-ms`; see [benchmark measurements](docs/benchmarks.md) for method, ranges, the excluded incomplete network round, and data. This is a single-machine, single-time reference, not a cross-machine guarantee.
+> The 250ms value is an assumption for this reference, not a measured network latency; multipliers compare projections under the same assumption only. Warm disk and same-process memory warm are in the same class; cold start is about 1.05x serial. Recalculate with `--assumed-latency-ms`; see [benchmark measurements](docs/benchmarks.md) for method, ranges, raw data, and reproduction. This is a single-machine, single-time reference, not a cross-machine guarantee.
 
 ## Installation
 

@@ -968,5 +968,12 @@
     }
   ],
   "assumed_latency_ms_note": "Assumed value is average complete client HTTP request wall time (includes DNS/TLS/network/server processing), not ping RTT. Projected values use summary medians for E-U, request_count, effective concurrency.",
-  "readme_reference_latency_ms": 250
+  "readme_reference_latency_ms": 250,
+  "readme_reference_speedups_vs_serial": {
+    "serial_in_memory": 1.0,
+    "concurrent4_in_memory": 1.03,
+    "persistent_cold": 1.05,
+    "persistent_warm_disk": 28.32,
+    "persistent_warm_process": 29.89
+  }
 }
