@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 模板失败会实际填充 `unresolved_templates` / `unresolved`；批量保留原始抓页异常；修复空批量。
 - 配置按字段类型解析、TOML 转义 Windows 路径、配置错误映射退出 78；CLI 写盘失败不再报告成功。
 - `--no-markers`、`--marker-format`（推荐 `open||close`）及对应配置实际生效；修复超时/API 错误传递和 HTML 404 分类。
+- CI 与 Release 质量门禁安装 Pandoc，确保真实表格模板回归测试在 Ubuntu runner 上可执行。
 
 ### Changed
 
