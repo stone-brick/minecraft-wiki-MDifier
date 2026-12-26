@@ -12,47 +12,15 @@ from urllib.parse import quote
 from bs4 import BeautifulSoup
 
 from minecraft_wiki_mdifier.rendering.html_extraction import TemplateHtmlParser
+from minecraft_wiki_mdifier.rendering.markdown_layout import code_ranges, inside_code
 from minecraft_wiki_mdifier.rendering.markdown_utils import render_markdown_table
 from minecraft_wiki_mdifier.wiki import LANG_CONFIG
-
-
-def _code_ranges(text: str) -> list[tuple[int, int]]:
-    """返回 fenced code 与行内 code 在 text 中的字符区间。"""
-    ranges: list[tuple[int, int]] = []
-    start = None
-    fence_marker = ""
-    offset = 0
-    for line in text.splitlines(keepends=True):
-        stripped = line.lstrip()
-        # 只识别真正的围栏行；原始 HTML 表格单元格内可能出现以 ``` 开头、
-        # 后面紧跟 </p> 的代码内容，不能因此把整张表误判进 code range。
-        match = re.fullmatch(r"(`{3,}|~{3,})[A-Za-z0-9_+.-]*\s*", stripped)
-        if match:
-            marker = match.group(1)
-            if start is None:
-                start = offset
-                fence_marker = marker
-            elif marker[0] == fence_marker[0] and len(marker) >= len(fence_marker):
-                ranges.append((start, offset + len(line)))
-                start = None
-                fence_marker = ""
-        offset += len(line)
-    if start is not None:
-        ranges.append((start, len(text)))
-    for match in re.finditer(r"(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)", text):
-        if not _inside(match.start(), ranges):
-            ranges.append((match.start(), match.end()))
-    return ranges
-
-
-def _inside(position: int, ranges: list[tuple[int, int]]) -> bool:
-    return any(start <= position < end for start, end in ranges)
 
 
 def _replace_tag_elements(text: str, tag: str, renderer) -> str:
     """按平衡标签替换代码区外的块级元素；支持同名嵌套。"""
     token_pattern = re.compile(rf"<(/?){tag}\b[^>]*>", re.IGNORECASE)
-    protected = _code_ranges(text)
+    protected = code_ranges(text)
     output: list[str] = []
     cursor = 0
     depth = 0
@@ -60,7 +28,7 @@ def _replace_tag_elements(text: str, tag: str, renderer) -> str:
     for match in token_pattern.finditer(text):
         # 已进入某个原始 HTML 元素后，内部的 ``` 是单元格内容，不再当作
         # Markdown 围栏；必须继续数到该元素真正的结束标签。
-        if depth == 0 and _inside(match.start(), protected):
+        if depth == 0 and inside_code(match.start(), protected):
             continue
         if not match.group(1):
             if depth == 0:
@@ -122,10 +90,10 @@ def _render_figure(raw_html: str, lang: str) -> str:
 
 
 def _remove_layout_tags(text: str) -> str:
-    protected = _code_ranges(text)
+    protected = code_ranges(text)
     pattern = re.compile(r"</?(?:div|section)\b[^>]*>", re.IGNORECASE)
     return pattern.sub(
-        lambda match: match.group(0) if _inside(match.start(), protected) else "", text
+        lambda match: match.group(0) if inside_code(match.start(), protected) else "", text
     )
 
 

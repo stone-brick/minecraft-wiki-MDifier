@@ -30,6 +30,8 @@ def wrap_template(class_name: str | None, body: str) -> str:
     """用当前转换器配置的模板标记包裹内容（class_name 为 None 时直接返回）。"""
     if not class_name or _INLINE_MODE.get():
         return body
+    if not body.strip():
+        return ""
     marker_open, marker_close = _WRAP_CONFIG.get()
     if not marker_open and not marker_close:
         return body

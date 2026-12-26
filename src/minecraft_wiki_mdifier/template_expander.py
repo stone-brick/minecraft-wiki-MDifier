@@ -23,6 +23,10 @@ from minecraft_wiki_mdifier.wiki import LANG_CONFIG
 
 _logger = logging.getLogger(__name__)
 
+# 展开结果包含已解析的 table 矩阵；提取规则变化时必须换命名空间，
+# 否则持久缓存会让旧结果继续生效。
+TEMPLATE_RESULT_CACHE_VERSION = "v2"
+
 
 def _encode_cache_value(v: str) -> str:
     """URL-safe base64 编码，避免分隔符冲突。"""
@@ -57,6 +61,7 @@ class TemplateExpander:
         """展开模板调用，按 lang/variant/页面标题/调用文本隔离缓存。"""
         page_context = page_title or ""
         cache_key = _encode_cache_value(
+            f"{TEMPLATE_RESULT_CACHE_VERSION}:"
             f"{self.lang}:{self.variant}:{page_context}:{template_call}"
         )
         with self._cache_lock:

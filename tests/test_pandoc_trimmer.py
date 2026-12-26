@@ -1,6 +1,6 @@
 """测试 pandoc_trimmer.py"""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pypandoc
 
@@ -55,6 +55,9 @@ class TestWrapTemplate:
     def test_wrap_without_name(self):
         result = _wrap_template(None, "content")
         assert result == "content"
+
+    def test_wrap_empty_body_returns_empty(self):
+        assert _wrap_template("Empty", " \n\t") == ""
 
     def test_ragged_template_table_is_padded(self):
         result = _render_template_table({"table": [["A", "B", "C"], ["x", "y"], ["z"]]}, "zh")
@@ -188,7 +191,7 @@ class TestRenderHistoryTable:
     def test_render_history_table_empty(self):
         info = {"html": ""}
         result = _render_history_table(info, "zh")
-        assert ":::HistoryTable" in result
+        assert result == ""
 
 
 class TestRenderOnly:
@@ -900,6 +903,42 @@ class TestTableTemplateProtection:
         unwrapped = _unwrap_tc_templates(wikitext)
         assert "{{tc" not in unwrapped
         assert '| data-sort-value="A" rowspan="2" | {{BlockSprite|Enchanting Table}}' in unwrapped
+
+    def test_pandoc_conversion_disables_column_wrapping(self):
+        captured = {}
+
+        def fake_convert(text, to, **kwargs):
+            captured.update(kwargs)
+            return ""
+
+        expander = MagicMock()
+        with patch("minecraft_wiki_mdifier.pandoc_trimmer.pypandoc.convert_text", fake_convert):
+            wikitext_to_format("text", expander, "Page", "commonmark_x")
+        assert "--wrap=none" in captured["extra_args"]
+
+    def test_extract_table_cell_compact_inline_text(self):
+        from bs4 import BeautifulSoup
+
+        from minecraft_wiki_mdifier.rendering.html_extraction import extract_cell_text
+
+        soup = BeautifulSoup(
+            '<td><p>Java<span class="ref">[1]</span> and <a href="x">next</a>'
+            "<br/>second line</p><p>third paragraph</p></td>",
+            "html.parser",
+        )
+        result = extract_cell_text(soup)
+        assert result == "Java[1] and next\nsecond line\nthird paragraph"
+        assert "Java\n" not in result
+
+    def test_table_grid_uses_compact_cell_extraction(self):
+        html = (
+            "<table><tr><th>Name</th><th>Note</th></tr>"
+            '<tr><td><a href="x">Iron</a><span> Ingot</span></td>'
+            "<td>one<sup>[1]</sup><br/>two</td></tr></table>"
+        )
+        result = _render_table_grid({"html": html}, "en")
+        assert "| Iron Ingot | one[1]<br/>two |" in result
+        assert "Iron<br/>" not in result
 
     def test_table_cell_templates_survive_pandoc_as_tokens(self):
         wikitext = (

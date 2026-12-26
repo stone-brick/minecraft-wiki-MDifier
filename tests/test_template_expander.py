@@ -1,5 +1,6 @@
 """测试 template_expander.py"""
 
+import base64
 import threading
 from unittest.mock import MagicMock, patch
 
@@ -210,6 +211,45 @@ class TestParseTable:
         result = TemplateHtmlParser().parse_expanded_html(html, "{{Infobox item}}")
         assert result["format"] == "infobox_table"
         assert result["table"] == [["Rarity tier", "Common"], ["Renewable", "Yes"]]
+
+    def test_chest_json_debug_payload_is_not_part_of_table_text(self):
+        html = (
+            '<div class="mw-parser-output"><table class="wikitable">'
+            "<tr><th>Chance</th></tr><tr><td>18.5%"
+            '<pre class="chest-json noexcerpt navigation-not-searchable">'
+            '{ "item": "Iron Ingot", "chance": 0.185 }</pre></td></tr></table></div>'
+        )
+        result = TemplateHtmlParser().parse_expanded_html(html, "{{LootChestItem|iron}}")
+        assert result["table"] == [["Chance"], ["18.5%"]]
+        assert "chest-json" not in result["html"]
+
+    @patch("minecraft_wiki_mdifier.template_expander.requests.Session")
+    def test_old_parser_cache_namespace_is_not_reused(self, MockSession):
+        instance = MockSession.return_value
+        instance.post.return_value.status_code = 200
+        instance.post.return_value.json.return_value = {
+            "parse": {"text": {"*": '<div class="hatnote">new</div>'}}
+        }
+        from minecraft_wiki_mdifier.template_expander import (
+            TEMPLATE_RESULT_CACHE_VERSION,
+            _encode_cache_value,
+        )
+
+        legacy_key = _encode_cache_value("zh:zh-cn:铁锭:{{Hatnote|x}}")
+        cache = {
+            legacy_key: {
+                "html": '<div class="hatnote">old noisy</div>',
+                "text": "old noisy",
+                "format": "text",
+            }
+        }
+        result = TemplateExpander("zh", template_cache=cache).expand("{{Hatnote|x}}", "铁锭")
+        assert result["text"] == "new"
+        assert instance.post.call_count == 1
+        assert any(
+            TEMPLATE_RESULT_CACHE_VERSION in base64.urlsafe_b64decode(key).decode("utf-8")
+            for key in cache
+        )
 
     def test_clean_infobox_html_preferred_over_dirty_history_json(self):
         import json

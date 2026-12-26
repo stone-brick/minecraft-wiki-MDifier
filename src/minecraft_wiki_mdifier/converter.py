@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 
 from minecraft_wiki_mdifier.documents import DocumentKind, RenderOptions, RenderOutput
 from minecraft_wiki_mdifier.rendering.html_extraction import TemplateHtmlParser
 from minecraft_wiki_mdifier.rendering.html_pipeline import RenderedHtmlPipeline
+from minecraft_wiki_mdifier.rendering.markdown_layout import normalize_markdown_layout
 from minecraft_wiki_mdifier.rendering.wikitext_pipeline import WikitextPipeline
 from minecraft_wiki_mdifier.template_expander import TemplateExpander
 from minecraft_wiki_mdifier.wiki import WikiPage
@@ -91,7 +93,11 @@ class MarkdownConverter:
             if page.kind is DocumentKind.RENDERED_HTML
             else self._wikitext_pipeline
         )
-        return pipeline.render(page, self._options())
+        output = pipeline.render(page, self._options())
+        normalized = normalize_markdown_layout(output.markdown, self.lang)
+        if normalized == output.markdown:
+            return output
+        return replace(output, markdown=normalized)
 
     def convert_wiki(self, page: WikiPage) -> str:
         return self.render_document(page).markdown

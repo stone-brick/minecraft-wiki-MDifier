@@ -4,6 +4,29 @@ import re
 from urllib.parse import unquote
 
 
+def resolve_language_markup(text: str, lang: str) -> str:
+    """解析简单的 ``-{zh-cn:A;zh-tw:B}-`` 语言转换标记并去掉空标记。"""
+    pattern = re.compile(r"-\{([^{}]*)\}-")
+    preferred = "zh-cn" if lang == "zh" else lang
+
+    def replace(match: re.Match) -> str:
+        body = match.group(1).strip()
+        if not body:
+            return ""
+        pairs: list[tuple[str, str]] = []
+        for part in body.split(";"):
+            if ":" in part:
+                code, value = part.split(":", 1)
+                pairs.append((code.strip().lower(), value))
+        for candidate in (preferred, "zh-cn", "zh-hans", "zh"):
+            for code, value in pairs:
+                if code == candidate:
+                    return value
+        return pairs[0][1] if pairs else body
+
+    return pattern.sub(replace, text)
+
+
 def render_markdown_table(table: list[list[str]]) -> str:
     """把不齐的矩形/锯齿表格补齐为合法 GFM 表格。"""
     if not table or not any(table):

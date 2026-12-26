@@ -11,7 +11,7 @@ import logging
 import re
 from collections.abc import Callable
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 from minecraft_wiki_mdifier.formatters import MinecraftColorFormatter
 
@@ -32,6 +32,79 @@ FORMAT_DETECTORS: list[FormatDetector] = [
 ]
 
 _LINK_LABEL_PATTERN = re.compile(r"\(link to .*? article, displayed as (.*?)\)")
+
+_CELL_BLOCK_TAGS = {
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "caption",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "figcaption",
+    "figure",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+}
+_CELL_IGNORED_TAGS = {"noscript", "script", "style"}
+
+
+def extract_cell_text(cell) -> str:
+    """提取表格单元格文本：inline 节点正常拼接，仅换行标签/块级边界换行。
+
+    旧实现使用 ``get_text(separator="\\n")``，会把 ``<a>``、``<span>`` 和
+    上标引用都拆成换行，最终渲染成大量无意义的 ``<br/>``。
+    """
+    parts: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, Comment):
+            return
+        if isinstance(node, NavigableString):
+            parts.append(re.sub(r"\s+", " ", str(node)))
+            return
+        if not isinstance(node, Tag):
+            return
+        name = (node.name or "").lower()
+        if name in _CELL_IGNORED_TAGS:
+            return
+        if name == "br":
+            parts.append("\n")
+            return
+        is_block = name in _CELL_BLOCK_TAGS
+        if is_block:
+            parts.append("\n")
+        for child in node.children:
+            walk(child)
+        if is_block:
+            parts.append("\n")
+
+    walk(cell)
+    lines = [re.sub(r"\s+", " ", line).strip() for line in "".join(parts).split("\n")]
+    return "\n".join(line for line in lines if line)
 
 
 def _clean_history_text(value: object) -> str:
@@ -78,6 +151,10 @@ class TemplateHtmlParser:
                 infobox_json = json.loads(pre.get_text(strip=True))
             except json.JSONDecodeError as exc:
                 _logger.debug("infobox_json decode failed: %s", exc)
+            pre.decompose()
+        # 新版 LootChestItem 在每个单元格里附带机器可读的 chest-json 数据，
+        # 这是隐藏的调试载荷，不属于表格文本。
+        for pre in soup.find_all("pre", class_=lambda c: c and "chest-json" in c):
             pre.decompose()
         for tag in container.find_all(["style", "script"]):
             tag.decompose()
@@ -181,9 +258,7 @@ class TemplateHtmlParser:
                 else elem.find("table", class_=lambda c: c and "infobox-rows" in c)
             )
             if table:
-                rows = self.table_to_matrix(
-                    table, lambda cell: cell.get_text(separator="\n", strip=True)
-                )
+                rows = self.table_to_matrix(table, extract_cell_text)
                 if rows:
                     return rows
 
@@ -217,7 +292,7 @@ class TemplateHtmlParser:
         mcui = cell.find(class_="mcui")
         if mcui:
             return self.parse_mcui(mcui)
-        return cell.get_text(separator="\n", strip=True)
+        return extract_cell_text(cell)
 
     def parse_mcui(self, mcui) -> str:
         """解析 mcui 结构，输出语义化文本"""

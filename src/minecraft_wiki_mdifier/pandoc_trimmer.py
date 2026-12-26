@@ -8,6 +8,9 @@ from collections.abc import Callable
 
 import pypandoc
 
+from minecraft_wiki_mdifier.rendering.markdown_utils import (
+    resolve_language_markup as _resolve_language_markup,
+)
 from minecraft_wiki_mdifier.rendering.markdown_utils import strip_mediawiki_syntax
 from minecraft_wiki_mdifier.rendering.template_context import (
     _INLINE_MODE,
@@ -233,29 +236,6 @@ def _expand_row_templates(
     return wikitext
 
 
-def _resolve_language_markup(wikitext: str, lang: str) -> str:
-    """解析 expandtemplates 返回的简单语言转换标记，去掉空转换标记。"""
-    pattern = re.compile(r"-\{([^{}]*)\}-")
-    preferred = "zh-cn" if lang == "zh" else lang
-
-    def replace(match: re.Match) -> str:
-        body = match.group(1).strip()
-        if not body:
-            return ""
-        pairs: list[tuple[str, str]] = []
-        for part in body.split(";"):
-            if ":" in part:
-                code, value = part.split(":", 1)
-                pairs.append((code.strip().lower(), value))
-        for candidate in (preferred, "zh-cn", "zh-hans", "zh"):
-            for code, value in pairs:
-                if code == candidate:
-                    return value
-        return pairs[0][1] if pairs else body
-
-    return pattern.sub(replace, wikitext)
-
-
 def _unwrap_tc_templates(wikitext: str) -> str:
     """把表格单元格中的 {{tc|class|content}} 还原成原生单元格内容。
 
@@ -435,6 +415,7 @@ def wikitext_to_format(
             prepared_wikitext,
             f"{output_format}+raw_attribute",
             format="mediawiki",
+            extra_args=["--wrap=none"],
         )
         result = _restore_table_templates(result, table_templates, expander, page_title, lang)
         result = _restore_block_templates(result, block_templates, expander, page_title, lang)

@@ -12,6 +12,7 @@ import pypandoc
 from bs4 import BeautifulSoup
 from markdownify import markdownify as md
 
+from minecraft_wiki_mdifier.rendering.html_extraction import extract_cell_text
 from minecraft_wiki_mdifier.rendering.markdown_utils import render_markdown_table
 from minecraft_wiki_mdifier.rendering.markdown_utils import (
     rewrite_wiki_urls as _rewrite_wiki_urls,
@@ -80,7 +81,10 @@ def _render_template_to_markdown(expanded: dict, lang: str) -> str:
         cleaned = _clean_loot_wikitext(text)
         try:
             raw = pypandoc.convert_text(
-                cleaned, "gfm", format="mediawiki", extra_args=["--from", "mediawiki"]
+                cleaned,
+                "gfm",
+                format="mediawiki",
+                extra_args=["--from", "mediawiki", "--wrap=none"],
             )
             return _clean_pandoc_output(raw)
         except Exception:
@@ -117,7 +121,7 @@ def _get_cell_text(td) -> str:
     html = str(td)
     html = _CITE_BRACKET_PATTERN.sub("", html)
     soup = BeautifulSoup(html, "html.parser")
-    return soup.get_text(separator=" / ", strip=True)
+    return extract_cell_text(soup)
 
 
 def _render_table_grid(expanded: dict, lang: str) -> str:
@@ -292,7 +296,7 @@ def _build_col_defs(header_trs) -> list[dict]:
                 colspan = max(1, int(th.get("colspan", 1)))
             except (TypeError, ValueError):
                 rowspan, colspan = 1, 1
-            text = th.get_text(strip=True)
+            text = extract_cell_text(th).replace("\n", " ")
             for dr in range(rowspan):
                 for dc in range(colspan):
                     occupied.setdefault(

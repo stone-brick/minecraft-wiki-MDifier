@@ -27,7 +27,7 @@
 
 - `wikitext_to_format` 接受可选的 `marker_open`/`marker_close`（`{name}` 占位符）和 `on_unresolved` 回调；默认块级标记是 `:::{name}`，两参数均为空时禁用标记。标记设置通过线程安全的 contextvar 传给所有渲染器；行内 raw inline 永远不加块标记、返回纯内联文本。Pandoc 把行内模板提升为列表项内的 fenced raw block 时，`_is_embedded_raw_block` 根据 fence 同一行前后的非空容器内容识别内嵌上下文，也按内联渲染；真正独占一行的块仍保留标记，不依赖模板名白名单。
 - `rendering.html_extraction.TemplateHtmlParser` 是纯 HTML 提取器，无网络、缓存或线程状态；`TemplateExpander` 只负责请求、缓存与 single-flight，展开后调用解析器。解析以完整 parser output 为根，保留 hatnote 与其他兄弟节点；它移除 style/script 和内部 history-json。Infobox 优先读新版 `.infobox-rows` 的干净 HTML，旧 `.infobox-row` 次之，history-json 只作清理后的最后降级。
-- 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。
+- 通用表格转矩阵时展开 `rowspan`/`colspan`；`_render_template_table` 对任意不齐的行补齐到最大列宽。`_render_table_grid` 保留数据行中的 `th` 行标题并只遍历本层 `tr`。表头网格支持任意行数和 span；数据行 colspan 只消费空闲列。单元格文本由 `extract_cell_text()` 提取：inline 节点正常拼接，只有 `<br>` 和块级边界产生换行；解析展开 HTML 时同时删除隐藏的 `pre.chest-json` 机器载荷。
 - `mcui` 有专用 `_render_mcui`，把结构化网格文本放进 fenced `text` 代码块；`_parse_grid_input` 忽略隐藏的 `searchaux` 间隔，只计 `invslot`，不会再把 3 列变成 6 列。
 - mcui 物品标题从 DOM 来源分流：`data-minetip-title` 明确标记的字段解析为带颜色标签的标题；旧式合并的 `title` 仅在包含可信 `&/` 分隔结构时取标题行并保留样式；普通 `<a title>`、纯文本和没有结构标记的 title 永远不猜测 `&`，因此 `R&D`、`AT&T` 与 URL 不会被误改。
 - URL 相对目标通过 `rendering.markdown_utils.rewrite_wiki_urls` 仅补全 `/w/`、`/images/` 相对路径，保留绝对 URL 与 `%20/%28` 等 ASCII 编码，只解码非 ASCII UTF-8 百分号序列。
@@ -50,6 +50,11 @@
 - `convert_many()` 可从每个 URL 的 `oldid` 得到逐项 revision 并交给 `fetch_many(..., oldids=...)`。模板缓存是当前模板结果，不是历史模板快照。
 - Pandoc 前的 `_repair_table_openings()` 对历史页面中缺结束引号的表格起始行补引号，兼容 MediaWiki 旧语法宽容性。
 
+### 最终布局
+
+- `pandoc_trimmer.wikitext_to_format()` 给 Pandoc 传 `--wrap=none`，避免窗口宽度造成软换行。
+- `MarkdownConverter.render_document()` 在 pipeline 输出后调用 `rendering.markdown_layout.normalize_markdown_layout()`：保护 fenced/inline code，解析简单语言转换标记并去掉空标记，删除空模板围栏，压缩多余空行，去除标题/表格/普通行尾部空白（保留 Markdown 硬换行）。该步骤同时作用于 wikitext 与 HTML 两条 pipeline。
+
 ## 入口与模块
 
 公共 Python API 和 CLI 都汇聚到 `lib.py`。
@@ -69,6 +74,7 @@
 | `rendering/template_context.py` | wikitext 模板渲染的 contextvar 标记/unresolved 上下文 |
 | `rendering/markdown_utils.py` | GFM 表格、Wiki URL 补全与 MediaWiki 残留清理 |
 | `rendering/raw_html_cleanup.py` | wikitext 输出后处理：把 Pandoc/模板产生的块级 HTML 表格、figure 归一化为 Markdown，保护 fenced/inline code |
+| `rendering/markdown_layout.py` | 最终 Markdown 布局归一化：保护代码区、语言转换标记、空模板围栏、空行和行尾空白 |
 | `template_expander.py` | 模板请求、缓存与 single-flight；调用纯 HTML 解析器 |
 | `wiki.py` | `LANG_CONFIG`、URL/oldid 解析、`WikiFetcher`；默认 wikitext、中文变体官方渲染 HTML、oldid 历史抓取、历史列表、重定向解析、HTML 降级、opensearch 搜索 |
 | `cache.py` | 模板结果持久缓存：原时间戳 TTL、原子替换、合并写入、prune、统计 |
@@ -82,7 +88,7 @@
 
 ## 模板缓存
 
-- 键为 URL-safe Base64 编码的 `lang:variant:page_title:template_call`。`expand` 会把页面标题传入 API 的 `title=`；缺标题时用空上下文。`convert_many` 的每页调用都传 `WikiPage.title`。
+- 键为 URL-safe Base64 编码的 `TEMPLATE_RESULT_CACHE_VERSION:lang:variant:page_title:template_call`（当前版本前缀 `v2`，解析规则变化时递增以隔离旧缓存结果）。`expand` 会把页面标题传入 API 的 `title=`；缺标题时用空上下文。`convert_many` 的每页调用都传 `WikiPage.title`。
 - `TemplateExpander` 在同一缓存锁下查询缓存/登记 in-flight `Future`。同一键并发只有 owner 发请求，其他线程等待同一结果；失败也会通知等待者。`get_used_cache()` 返回本实例命中/新增过的条目。
 - `MarkdownConverter(template_cache=..., use_persistent_cache=None)`：注入字典时默认只做内存共享、不写盘；未注入默认 `load_cache()`。显式 `use_persistent_cache=True/False` 可覆盖。`flush_cache()` 仅在启用持久化时写盘。
 - `convert()` 未传 `template_cache` 时仅对 wikitext 文档使用模块级 `get_or_load_persistent_cache()` 并在末尾 flush；HTML 变体不加载也不 flush 模板缓存；传入字典时不写盘。`convert_many()` 未传时使用同一单例，只有批次中出现 wikitext 页面才在整批末尾 save；传入字典时不写盘。
