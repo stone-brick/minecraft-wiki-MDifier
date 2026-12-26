@@ -1,6 +1,6 @@
 # 架构说明
 
-本文描述当前实现。安装、CLI、Python API 及面向用户的行为见 [README.md](../README.md)；模块路径均相对于 `src/minecraft_wiki_mdifier/`。
+本文描述当前实现。安装、CLI、Python API 及面向用户的行为见 [README.md](../README.md)；输出中哪些是原文、哪些是转换约定见[转换结果约定](output-conventions.md)。模块路径均相对于 `src/minecraft_wiki_mdifier/`。
 
 ## 转换链路
 
@@ -113,7 +113,7 @@
 ## 配置与语言
 
 - 配置优先级从低到高：代码默认值、`CONFIG_PATH` 文件、`MDIFFER_*` 环境变量、显式参数。`CONFIG_PATH` 为 `$XDG_CONFIG_HOME/mdifier/config.toml`，未设置时才是 `~/.config/mdifier/config.toml`；与缓存一样在导入时定路径。
-- `CONFIG_KEYS` 声明字段类型并实际用于转换：`lang/variant/output_dir/marker_format` 保持字符串（`"2026"` 不会变 int），`workers` 为整数，`no_markers` 为布尔。非法值/损坏 TOML/读取失败抛 `ConfigError`，CLI 映射为退出 78。
+- `CONFIG_KEYS` 声明字段类型并实际用于转换：`lang/variant/output_dir/marker_format` 保持字符串（`"2026"` 不会变 int），`workers` 为整数，`no_markers`/`keep_table_images` 为布尔。非法值/损坏 TOML/读取失败抛 `ConfigError`，CLI 映射为退出 78。
 - 配置写入用 JSON 基本字符串转义 TOML 字符串，并通过临时文件原子替换；支持反斜杠、引号、换行。
 - `lib.py` 在导入时缓存一次配置；运行期间修改文件或环境变量不会热更新已加载模块。`load_config_with_sources` 可一次取得值与来源。
 - `wiki.LANG_CONFIG` 定义 `zh`（zh.minecraft.wiki，默认 variant `zh-cn`）、`en`（minecraft.wiki，`en`）、`ja`（ja.minecraft.wiki，`ja`）。`parse_url` 支持 `/w/`、`/wiki/` 及历史根路径，忽略 query/fragment，拒绝非页面端点；HTML 降级使用 `/w/` 且对路径编码。

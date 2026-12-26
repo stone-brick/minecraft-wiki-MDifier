@@ -1,0 +1,275 @@
+{
+  "measured_on": "2026-12-27",
+  "timezone": "+08:00",
+  "package_version": "0.2.0",
+  "source_commit": "6b10773",
+  "environment": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "cpu_count": 16,
+    "python": "3.13.14",
+    "pandoc": "3.10",
+    "package": "0.2.0"
+  },
+  "method": {
+    "pages": [
+      "工作台",
+      "苦力怕",
+      "苹果",
+      "铁锭",
+      "Minecraft"
+    ],
+    "lang": "zh",
+    "repeats": 3,
+    "notes": [
+      "serial/concurrent use a fresh per-batch in-memory cache dict",
+      "cold clears disk and in-process persistent singleton",
+      "warm_disk resets in-process singleton while keeping disk cache",
+      "warm_process reuses the in-process singleton from warm_disk",
+      "timings include live network unless all required templates are cached"
+    ],
+    "valid_rounds": 3,
+    "excluded_rounds": 1,
+    "validity": "Three complete rounds; failed=[] and unresolved=[] for all 5 pages in every scenario.",
+    "isolated_runtime": "temporary cache and XDG_CONFIG_HOME directory, removed after each benchmark process",
+    "attempted_rounds": 4
+  },
+  "valid_rounds": [
+    {
+      "elapsed_seconds": 110.436,
+      "results": 5,
+      "failed": [],
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "max_workers": 1,
+      "round": 1,
+      "unresolved_count": 0,
+      "source": "original-run-round-1"
+    },
+    {
+      "elapsed_seconds": 85.119,
+      "results": 5,
+      "failed": [],
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "max_workers": 4,
+      "round": 1,
+      "unresolved_count": 0,
+      "source": "original-run-round-1"
+    },
+    {
+      "elapsed_seconds": 83.092,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "max_workers": 4,
+      "round": 1,
+      "unresolved_count": 0,
+      "source": "original-run-round-1"
+    },
+    {
+      "elapsed_seconds": 2.589,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "max_workers": 4,
+      "round": 1,
+      "unresolved_count": 0,
+      "source": "original-run-round-1"
+    },
+    {
+      "elapsed_seconds": 2.588,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "max_workers": 4,
+      "round": 1,
+      "unresolved_count": 0,
+      "source": "original-run-round-1"
+    },
+    {
+      "elapsed_seconds": 90.134,
+      "results": 5,
+      "failed": [],
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "max_workers": 1,
+      "round": 2,
+      "unresolved_count": 0,
+      "source": "original-run-round-3"
+    },
+    {
+      "elapsed_seconds": 89.446,
+      "results": 5,
+      "failed": [],
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "max_workers": 4,
+      "round": 2,
+      "unresolved_count": 0,
+      "source": "original-run-round-3"
+    },
+    {
+      "elapsed_seconds": 93.272,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "max_workers": 4,
+      "round": 2,
+      "unresolved_count": 0,
+      "source": "original-run-round-3"
+    },
+    {
+      "elapsed_seconds": 3.856,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "max_workers": 4,
+      "round": 2,
+      "unresolved_count": 0,
+      "source": "original-run-round-3"
+    },
+    {
+      "elapsed_seconds": 3.614,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "max_workers": 4,
+      "round": 2,
+      "unresolved_count": 0,
+      "source": "original-run-round-3"
+    },
+    {
+      "elapsed_seconds": 86.726,
+      "results": 5,
+      "failed": [],
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "max_workers": 1,
+      "round": 3,
+      "unresolved_count": 0,
+      "source": "extra-run-round-1"
+    },
+    {
+      "elapsed_seconds": 83.351,
+      "results": 5,
+      "failed": [],
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "max_workers": 4,
+      "round": 3,
+      "unresolved_count": 0,
+      "source": "extra-run-round-1"
+    },
+    {
+      "elapsed_seconds": 92.01,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "max_workers": 4,
+      "round": 3,
+      "unresolved_count": 0,
+      "source": "extra-run-round-1"
+    },
+    {
+      "elapsed_seconds": 3.252,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "max_workers": 4,
+      "round": 3,
+      "unresolved_count": 0,
+      "source": "extra-run-round-1"
+    },
+    {
+      "elapsed_seconds": 3.837,
+      "results": 5,
+      "failed": [],
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "max_workers": 4,
+      "round": 3,
+      "unresolved_count": 0,
+      "source": "extra-run-round-1"
+    }
+  ],
+  "excluded_rounds": [
+    {
+      "scenario": "persistent_cold",
+      "elapsed_seconds": 288.629,
+      "unresolved_count": 14,
+      "unresolved": [
+        "quote",
+        "Infobox block",
+        "update",
+        "about",
+        "tooltip",
+        "redirect",
+        "verify",
+        "Infobox entity",
+        "DropTable",
+        "xp",
+        "tr",
+        "relevant tutorial",
+        "in",
+        "For"
+      ],
+      "reason": "14 template expansions unresolved; not a complete conversion. Whole round excluded, including its other scenarios, to avoid mixing the incomplete cache state."
+    }
+  ],
+  "summary": [
+    {
+      "scenario": "serial_in_memory",
+      "label": "串行（批内共享缓存）",
+      "median_seconds": 90.134,
+      "min_seconds": 86.726,
+      "max_seconds": 110.436,
+      "speedup_vs_serial": 1.0,
+      "runs": 3
+    },
+    {
+      "scenario": "concurrent4_in_memory",
+      "label": "并发4（批内共享缓存）",
+      "median_seconds": 85.119,
+      "min_seconds": 83.351,
+      "max_seconds": 89.446,
+      "speedup_vs_serial": 1.06,
+      "runs": 3
+    },
+    {
+      "scenario": "persistent_cold",
+      "label": "持久缓存（冷启动）",
+      "median_seconds": 92.01,
+      "min_seconds": 83.092,
+      "max_seconds": 93.272,
+      "speedup_vs_serial": 0.98,
+      "runs": 3
+    },
+    {
+      "scenario": "persistent_warm_disk",
+      "label": "持久缓存（热磁盘）",
+      "median_seconds": 3.252,
+      "min_seconds": 2.589,
+      "max_seconds": 3.856,
+      "speedup_vs_serial": 27.72,
+      "runs": 3
+    },
+    {
+      "scenario": "persistent_warm_process",
+      "label": "持久缓存（同进程内存热）",
+      "median_seconds": 3.614,
+      "min_seconds": 2.588,
+      "max_seconds": 3.837,
+      "speedup_vs_serial": 24.94,
+      "runs": 3
+    }
+  ]
+}

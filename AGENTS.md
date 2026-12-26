@@ -12,6 +12,7 @@ Minecraft Wiki MDifier 发布为命令 `mdifier`、Python 包 `minecraft_wiki_md
 
 - 转换链路、模板渲染、缓存和批量并发：[架构说明](docs/architecture.md)。
 - 页面抓取、模板展开参数和语言变体：[MediaWiki API 参考](docs/mediawiki-api.md)。
+- 输出语义与面向用户/AI 的阅读约定：[转换结果约定](docs/output-conventions.md)。
 - 环境、检查、测试及样本获取：[开发指南](docs/development.md)。
 - 安装、CLI、Python API 和用户可见行为：[README.md](README.md)（另有[英文版](README-en.md)和[日文版](README-ja.md)）。
 

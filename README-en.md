@@ -55,7 +55,7 @@ mdifier's approach:
 - Clean HTML redundant attributes while preserving semantic structure
 - Cache template expansion results to reduce API calls
 
-> The old performance table mixed batch-shared cache, persistent cache, and concurrency variables and has been withdrawn. `scripts/benchmark.py` now isolates those factors and uses only a temporary cache directory; its output is a single observation, not a reproducible benchmark promise.
+> Measured on 2026-12-27 (Windows 11 / Python 3.13.14 / Pandoc 3.10, five Chinese pages): across three complete rounds, the median was 90.13s for serial conversion with a per-batch shared cache, 85.12s for four fetch workers, 92.01s for a cold persistent cache, 3.25s for a warm disk cache after resetting the in-process singleton, and 3.61s for the same-process memory cache. See [benchmark measurements](docs/benchmarks.md) for methodology, ranges, the excluded incomplete network round, and reproduction; these are single-machine observations, not a cross-machine guarantee.
 
 ## Installation
 
@@ -118,6 +118,16 @@ mdifier cache info
 mdifier cache clear -y   # Clear cache
 mdifier cache prune       # Remove expired entries
 ```
+
+## Output Conventions (AI / User Guide)
+
+The output intentionally follows several conventions; see [Conversion output conventions](docs/output-conventions.md) for details and examples (documentation is in Chinese). The most important rules:
+
+- **Template fences** `:::name … :::` are structural boundaries, not page text; `unresolved` reports failed template expansions, while literal `{{...}}` in code examples is preserved.
+- **Links**: same-site hyperlinks use relative wiki titles (resolve against the target site's `/w/<title>`, not local files); off-site links and image URLs are absolute.
+- **Table footnotes**: `[^table-ref-…]` citations and `[^table-img-…]` image references have definitions immediately after their table; page-level footnotes remain `[^1]`, etc.
+- **Table images**: by default icons become table-after footnote references; `keep_table_images=true` (or `--keep-table-images`) keeps them inside cells.
+- **Intentional omissions**: `Navbox`, table of contents, edit controls, category footers, and debug payloads are removed. `zh-tw`/`zh-hk` use the official HTML variant path with no template markers/`templates`; old revisions are rendered with current templates.
 
 ## Use Cases
 
