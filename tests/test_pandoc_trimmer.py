@@ -8,6 +8,7 @@ from minecraft_wiki_mdifier.pandoc_trimmer import (
     _expand_row_templates,
     _protect_block_templates,
     _protect_table_templates,
+    _repair_table_openings,
     _replace_magic_templates,
     _resolve_language_markup,
     _restore_block_templates,
@@ -790,6 +791,15 @@ class TestRenderedVariantHtml:
 
 
 class TestTableTemplateProtection:
+    def test_malformed_old_table_opening_gets_missing_quote(self):
+        old = '{| class="wikitable\n! A !! B\n| x || y\n|}'
+        repaired = _repair_table_openings(old)
+        assert repaired.startswith('{| class="wikitable"')
+        assert repaired.count('"') % 2 == 0
+        # 已有成对引号的行不改动。
+        regular = '{| class="wikitable"\n|}'
+        assert _repair_table_openings(regular) == regular
+
     def test_expandtemplates_language_markup_uses_lang(self):
         text = "-{}-/{{cmd}} -{zh-cn:刻分析器;zh-tw:刻點分析器;}-"
         assert _resolve_language_markup(text, "zh") == "/{{cmd}} 刻分析器"

@@ -24,14 +24,16 @@ https://ja.minecraft.wiki/api.php?action=help&modules=<action>
 
 | action | 调用位置 | 用途 |
 | --- | --- | --- |
-| `parse` | `wiki.WikiFetcher.fetch_via_api` | `page=<标题>`、`prop=wikitext` 获取页面源码，失败时可降级为 HTML 抓取 |
+| `parse` | `wiki.WikiFetcher.fetch_via_api` | `page=<标题>` 或 `oldid=<id>`、`prop=wikitext` 获取页面源码；历史 oldid 失败时不降级到最新版 |
+| `parse` | `wiki.WikiFetcher.fetch_rendered_variant` | `page=<标题>` 或 `oldid=<id>`、`prop=text&variant=...` 获取中文非默认 variant HTML |
 | `parse` | `template_expander.TemplateExpander._expand_via_parse` | `text=<模板调用>`、`prop=text` 展开模板并取得渲染后的 HTML |
+| `expandtemplates` | `template_expander.TemplateExpander.expand_wikitext_batch` | 批量展开表格行首的整行模板为 wikitext |
+| `query` | `wiki.WikiFetcher.fetch_history` | `prop=revisions`、`rvprop`（ids、timestamp、user、comment、size、tags），按 `rvcontinue` 分页读取历史 |
 | `query` | `pandoc_trimmer._get_english_title` | `prop=langlinks`、`lllang=en`；中文页面的 `Trade uses` 表格为空时查询英文标题后重试 |
 | `opensearch` | `wiki.WikiFetcher.search` | 按关键词搜索页面标题、描述和 URL |
 
 以下用于查阅和调试，当前 `src/` 没有调用：
 
-- `expandtemplates`：直接查看某个 wikitext 或模板调用的展开结果。
 - `templatedata`：查询模板的参数定义。请求形如 `action=templatedata&titles=Template:<模板名>`，返回 `label`、`description`、`required`、`type` 等字段。
 - `action=help&modules=main`：查看所有 action 共用的全局参数。
 

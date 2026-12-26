@@ -18,27 +18,37 @@ from minecraft_wiki_mdifier.exceptions import (
 )
 from minecraft_wiki_mdifier.lib import (
     BatchConvertResult,
+    CompareResult,
     ConvertResult,
+    HistoryResult,
+    RevisionInfo,
+    compare_revisions,
     convert,
     convert_detailed,
     convert_many,
+    history,
     search,
 )
 
 __all__ = [
     "BatchConvertResult",
+    "CompareResult",
     "CacheError",
     "ConfigError",
     "ConvertResult",
     "FetchError",
     "InvalidInputError",
+    "HistoryResult",
     "MdifierError",
     "NetworkError",
     "PageNotFoundError",
+    "RevisionInfo",
     "WikiAPIError",
+    "compare_revisions",
     "convert",
     "convert_detailed",
     "convert_many",
+    "history",
     "search",
     "__version__",
 ]

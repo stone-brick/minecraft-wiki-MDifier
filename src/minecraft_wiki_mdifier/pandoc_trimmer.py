@@ -175,6 +175,18 @@ def _replace_magic_templates(wikitext: str) -> str:
     return pattern.sub(replace, wikitext)
 
 
+def _repair_table_openings(wikitext: str) -> str:
+    """补全历史页面中缺少结束引号的表格起始行（Pandoc 比 MediaWiki 严格）。"""
+    output: list[str] = []
+    for raw_line in wikitext.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        ending = raw_line[len(line) :]
+        if line.lstrip().startswith("{|") and line.count('"') % 2:
+            line += '"'
+        output.append(line + ending)
+    return "".join(output)
+
+
 def _table_regions(wikitext: str) -> list[tuple[int, int]]:
     """返回成对 ``{|`` … ``|}`` 表格区域的字符区间（支持嵌套）。"""
     stack: list[int] = []
@@ -414,7 +426,7 @@ def wikitext_to_format(
         # pypandoc 预处理：raw_attribute 保留无法处理的模板为 {=mediawiki} 块。
         # 表格单元格中的模板先改成安全占位符：Pandoc 会静默丢弃它们，且
         # {{tc|…}} 生成“属性 | 内容”的写法会直接触发解析错误。
-        prepared_wikitext = _replace_magic_templates(wikitext)
+        prepared_wikitext = _repair_table_openings(_replace_magic_templates(wikitext))
         prepared_wikitext = _expand_row_templates(prepared_wikitext, expander, page_title, lang)
         prepared_wikitext = _unwrap_tc_templates(prepared_wikitext)
         prepared_wikitext, table_templates = _protect_table_templates(prepared_wikitext)

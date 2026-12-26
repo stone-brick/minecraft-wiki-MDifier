@@ -42,6 +42,14 @@
 - `MarkdownConverter.render_document()` 按 `page.kind` 交给 `RenderedHtmlPipeline`，其 `rendering.html_page.html_to_markdown()` 接受纯 `TemplateHtmlParser`，不再依赖 Expander 实例或把 HTML 当 wikitext 送进 Pandoc。该渲染器移除编辑控件、图标、导航框等噪声，输出 Markdown 表格/标题；表格先展开 span 为矩形矩阵再渲染，表格内配方用全角 `│` 避免破坏列。官方页面链接标签已转换，但目标 URL 保留 Wiki 的规范简体标题路径。
 - 该 HTML 变体路径不经过模板缓存，`convert_detailed()` 的 `templates` 为空且 `source` 为 `html`；不产生模板标记或 `unresolved`。这是为避免混入未转换 wikitext 的有意取舍。
 
+### 历史版本
+
+- `parse_url_info()` 从 URL query 提取单个正整数 `oldid`；兼容入口 `parse_url()` 仍返回 `(lang, title)`。`convert` / `convert_detailed` / `_resolve_target()` 的显式 `oldid` 参数优先于 URL。
+- 默认路径用 `action=parse&oldid=<id>&prop=wikitext`，中文非默认 variant 用 `action=parse&oldid=<id>&prop=text&variant=<variant>`；`WikiPage.revid` 记录 API 返回的实际 revision，并传入 `ConvertResult.revid`。历史抓取失败直接抛错，不降级到最新版 HTML。
+- `fetch_history()` 使用 `action=query&prop=revisions` 的 `rvprop=ids|timestamp|user|comment|size|tags`，按 `rvcontinue` 分页；`history()` 暴露 `HistoryResult`/`RevisionInfo`。`compare_revisions()` 分别转换两个同页 oldid，校验标题相同后生成 Markdown unified diff。
+- `convert_many()` 可从每个 URL 的 `oldid` 得到逐项 revision 并交给 `fetch_many(..., oldids=...)`。模板缓存是当前模板结果，不是历史模板快照。
+- Pandoc 前的 `_repair_table_openings()` 对历史页面中缺结束引号的表格起始行补引号，兼容 MediaWiki 旧语法宽容性。
+
 ## 入口与模块
 
 公共 Python API 和 CLI 都汇聚到 `lib.py`。
@@ -49,7 +57,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `cli.py` | Click CLI 入口 `mdifier`，包含 convert、batch、search、cache、config 子命令 |
-| `lib.py` | 公共 API：`convert`、`convert_detailed`、`convert_many`、`search`；数据类；语言/URL 解析 |
+| `lib.py` | 公共 API：`convert`、`convert_detailed`、`convert_many`、`search`、`history`、`compare_revisions`；数据类；语言/URL 解析 |
 | `documents.py` | `DocumentKind`/`DocumentOrigin`、`RenderOptions`、`RenderOutput`；显式区分 wikitext、官方变体 HTML、降级 HTML |
 | `converter.py` | `MarkdownConverter` 兼容门面：组装 Expander、模板缓存和两条 pipeline；按 `page.kind` 分发 |
 | `pandoc_trimmer.py` | WikitextPipeline 的 Pandoc 预处理、块/内联模板占位符替换、unresolved 回调编排 |
@@ -62,7 +70,7 @@
 | `rendering/markdown_utils.py` | GFM 表格、Wiki URL 补全与 MediaWiki 残留清理 |
 | `rendering/raw_html_cleanup.py` | wikitext 输出后处理：把 Pandoc/模板产生的块级 HTML 表格、figure 归一化为 Markdown，保护 fenced/inline code |
 | `template_expander.py` | 模板请求、缓存与 single-flight；调用纯 HTML 解析器 |
-| `wiki.py` | `LANG_CONFIG`、URL 解析、`WikiFetcher`；默认 wikitext、中文变体官方渲染 HTML、重定向解析、HTML 降级、opensearch 搜索（limit/timeout/异常包装） |
+| `wiki.py` | `LANG_CONFIG`、URL/oldid 解析、`WikiFetcher`；默认 wikitext、中文变体官方渲染 HTML、oldid 历史抓取、历史列表、重定向解析、HTML 降级、opensearch 搜索 |
 | `cache.py` | 模板结果持久缓存：原时间戳 TTL、原子替换、合并写入、prune、统计 |
 | `config.py` | 按字段类型处理配置/环境变量、TOML 转义与原子保存 |
 | `exceptions.py` | 异常层级（含 ConfigError） |

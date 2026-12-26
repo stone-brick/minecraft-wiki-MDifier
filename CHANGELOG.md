@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Added
+
+- 历史版本支持：`convert` / `convert_detailed` 接受 `oldid=`，URL query `?oldid=...` 自动识别；`WikiPage` / `ConvertResult` 返回实际 `revid`。中文非默认 variant 也支持历史 HTML 渲染，历史抓取失败不会回退到最新版。
+- 新增 `history()` / `mdifier history --json` 分页历史列表（revid、parentid、timestamp、user、comment、size、tags），以及 `compare_revisions()` / `mdifier compare`，分别转换两个同页 revision 后生成 unified diff。
+
+### Fixed
+
+- 兼容旧历史页面中缺少结束引号的表格起始行（`{| class="wikitable`），避免 Pandoc 因 MediaWiki 旧语法宽容差异退出 64。
+
 ## [0.2.0] - 2026-12-26
 
 ### Fixed

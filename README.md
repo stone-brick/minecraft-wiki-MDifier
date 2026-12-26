@@ -257,6 +257,38 @@ items = [
 result = convert_many(items)  # 显式传 lang 会优先于 URL 语言
 ```
 
+### 历史版本
+
+```python
+from minecraft_wiki_mdifier import compare_revisions, convert_detailed, history
+
+# 最近 20 条历史（新到旧）
+entries = history("Java Edition protocol/Packets", lang="en", limit=20)
+print(entries.revisions[0].revid, entries.revisions[0].timestamp)
+
+# URL oldid 自动识别；也可显式传 oldid（显式参数优先于 URL）
+old = convert_detailed(
+    "https://minecraft.wiki/w/Java_Edition_protocol/Packets?oldid=3447129"
+)
+print(old.revid, old.markdown)
+same = convert_detailed("Java Edition protocol/Packets", lang="en", oldid=3447129)
+
+# 两个同页 revision 分别转换后比较
+diff = compare_revisions("Java Edition protocol/Packets", 3445844, 3447129, lang="en")
+print(diff.diff)
+```
+
+CLI：
+
+```bash
+mdifier history "Java Edition protocol/Packets" -l en -n 20 --json
+mdifier convert "https://minecraft.wiki/w/Java_Edition_protocol/Packets?oldid=3447129" --detail
+mdifier convert "Java Edition protocol/Packets" -l en --oldid 3447129
+mdifier compare "Java Edition protocol/Packets" 3445844 3447129 -l en -o change.diff
+```
+
+`history` 返回 `HistoryResult(title, pageid, revisions)`，每条 `RevisionInfo` 含 `revid`、`parentid`、`timestamp`、`user`、`comment`、`size`、`tags`。`compare_revisions()` 返回同页两个 oldid 的 unified diff 与两边 Markdown。旧页面使用当前模板展开，不能保证复现当年的完整渲染；revision 与站点绑定，zh/en/ja 的 ID 不能混用。
+
 ## 高级用法
 
 ### 模板标记自定义

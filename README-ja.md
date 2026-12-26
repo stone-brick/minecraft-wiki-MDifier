@@ -271,6 +271,27 @@ items = [
 result = convert_many(items, lang="en")
 ```
 
+### 過去のリビジョン
+
+```python
+from minecraft_wiki_mdifier import compare_revisions, convert_detailed, history
+
+entries = history("Java Edition protocol/Packets", lang="en", limit=20)
+old = convert_detailed(
+    "https://minecraft.wiki/w/Java_Edition_protocol/Packets?oldid=3447129"
+)
+same = convert_detailed("Java Edition protocol/Packets", lang="en", oldid=3447129)
+diff = compare_revisions("Java Edition protocol/Packets", 3445844, 3447129, lang="en")
+```
+
+```bash
+mdifier history "Java Edition protocol/Packets" -l en --json
+mdifier convert "Java Edition protocol/Packets" -l en --oldid 3447129 --detail
+mdifier compare "Java Edition protocol/Packets" 3445844 3447129 -l en -o change.diff
+```
+
+`history()` は `HistoryResult(title, pageid, revisions)` を返し、各 `RevisionInfo` に `revid`、`parentid`、`timestamp`、`user`、`comment`、`size`、`tags` が入ります。`convert(..., oldid=...)` と `?oldid=` URL は指定 revision を取得し、実際の `revid` を返します。中国語の非デフォルト variant でも歴史 HTML に対応します。過去ページは現在のテンプレートで展開されるため、当時の完全なレンダリングは保証されません。
+
 ## 上級用法
 
 ### カスタムテンプレートマーカー

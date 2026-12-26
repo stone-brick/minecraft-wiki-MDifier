@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -65,6 +65,7 @@ class WikiPage:
     content: str  # 解析后的wikitext或HTML
     source: str  # "api" 或 "html"
     origin: DocumentOrigin | None = None
+    revid: int | None = None
 
     def __post_init__(self) -> None:
         if self.origin is None:
@@ -82,6 +83,41 @@ class WikiPage:
             if self.origin is DocumentOrigin.API_WIKITEXT
             else DocumentKind.RENDERED_HTML
         )
+
+
+@dataclass(frozen=True)
+class RevisionInfo:
+    """页面历史中的一个 revision（列表接口不返回正文）。"""
+
+    revid: int
+    parentid: int | None
+    timestamp: str
+    user: str
+    comment: str
+    size: int
+    tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class HistoryResult:
+    title: str
+    pageid: int | None
+    revisions: tuple[RevisionInfo, ...]
+
+
+@dataclass(frozen=True)
+class ParsedWikiURL:
+    lang: str
+    title: str
+    oldid: int | None = None
+
+
+def _validate_oldid(oldid: int | None) -> int | None:
+    if oldid is None:
+        return None
+    if isinstance(oldid, bool) or not isinstance(oldid, int) or oldid < 1:
+        raise InvalidInputError(f"oldid 必须是正整数: {oldid!r}")
+    return oldid
 
 
 class WikiFetcher:
@@ -139,7 +175,7 @@ class WikiFetcher:
             ]
         return []
 
-    def fetch_via_api(self, title: str) -> WikiPage:
+    def fetch_via_api(self, title: str, oldid: int | None = None) -> WikiPage:
         """
         通过MediaWiki API获取页面内容
 
@@ -154,13 +190,16 @@ class WikiFetcher:
             PageNotFoundError: 页面不存在（API 404）
             WikiAPIError: API 返回异常结构
         """
+        oldid = _validate_oldid(oldid)
         params = {
             "action": "parse",
-            "page": title,
             "format": "json",
             "prop": "wikitext",
-            "redirects": "1",
         }
+        if oldid is None:
+            params.update(page=title, redirects="1")
+        else:
+            params["oldid"] = str(oldid)
         try:
             response = self.session.get(self.api_url, params=params, timeout=10)
         except requests.RequestException as e:
@@ -188,6 +227,7 @@ class WikiFetcher:
             content=wikitext,
             source="api",
             origin=DocumentOrigin.API_WIKITEXT,
+            revid=parse_result.get("revid"),
         )
 
     def fetch_via_html(self, title: str) -> WikiPage:
@@ -247,7 +287,9 @@ class WikiFetcher:
             origin=DocumentOrigin.HTML_FALLBACK,
         )
 
-    def fetch_rendered_variant(self, title: str, variant: str | None = None) -> WikiPage:
+    def fetch_rendered_variant(
+        self, title: str, variant: str | None = None, oldid: int | None = None
+    ) -> WikiPage:
         """从 MediaWiki 已渲染 HTML 获取完整 variant 转换结果。
 
         raw wikitext 不经过 LanguageConverter；只有解析后的 HTML 才会按 variant
@@ -256,17 +298,20 @@ class WikiFetcher:
         variant = variant or self._rendered_variant()
         if self.lang != "zh" or not variant:
             raise InvalidInputError("渲染变体路径仅用于中文非默认变体")
+        oldid = _validate_oldid(oldid)
         params = {
             "action": "parse",
-            "page": title,
             "prop": "text",
             "format": "json",
             "variant": variant,
-            "redirects": "1",
             "disablelimitreport": "1",
             "disableeditsection": "1",
             "disabletoc": "1",
         }
+        if oldid is None:
+            params.update(page=title, redirects="1")
+        else:
+            params["oldid"] = str(oldid)
         try:
             response = self.session.get(self.api_url, params=params, timeout=30)
         except requests.RequestException as exc:
@@ -292,9 +337,76 @@ class WikiFetcher:
             content=html,
             source="html",
             origin=DocumentOrigin.OFFICIAL_VARIANT,
+            revid=parse_result.get("revid"),
         )
 
-    def fetch(self, title: str) -> WikiPage:
+    def fetch_history(self, title: str, limit: int = 50) -> HistoryResult:
+        """读取页面历史元数据（新到旧），不返回 revision 正文。"""
+        if limit < 1:
+            raise InvalidInputError("history limit 必须 >= 1")
+        limit = min(limit, 500)
+        revisions: list[RevisionInfo] = []
+        continuation: dict[str, str] = {}
+        page_title = title
+        pageid: int | None = None
+        while len(revisions) < limit:
+            params: dict[str, str] = {
+                "action": "query",
+                "prop": "revisions",
+                "titles": title,
+                "rvprop": "ids|timestamp|user|comment|size|tags",
+                "rvlimit": str(min(500, limit - len(revisions))),
+                "rvdir": "older",
+                "format": "json",
+                "formatversion": "2",
+                **continuation,
+            }
+            try:
+                response = self.session.get(self.api_url, params=params, timeout=30)
+            except requests.RequestException as exc:
+                raise NetworkError(f"无法连接 {self.api_url}: {exc}") from exc
+            if response.status_code == 404:
+                raise PageNotFoundError(f"页面不存在（API 404）: {title}")
+            if response.status_code != 200:
+                raise WikiAPIError(f"API 返回 {response.status_code}: {title}")
+            try:
+                data = response.json()
+            except ValueError as exc:
+                raise WikiAPIError(f"API 返回非 JSON 数据: {title}") from exc
+            if isinstance(data, dict) and data.get("error"):
+                raise WikiAPIError(f"历史查询 API 错误: {title}: {data['error']}")
+            pages = data.get("query", {}).get("pages", []) if isinstance(data, dict) else []
+            if not pages:
+                raise WikiAPIError(f"历史查询返回无页面: {title}")
+            page = pages[0]
+            if page.get("missing"):
+                raise PageNotFoundError(f"页面不存在: {title}")
+            page_title = page.get("title", page_title)
+            pageid = page.get("pageid", pageid)
+            for revision in page.get("revisions", []):
+                revisions.append(
+                    RevisionInfo(
+                        revid=int(revision["revid"]),
+                        parentid=int(revision["parentid"]) if "parentid" in revision else None,
+                        timestamp=str(revision.get("timestamp", "")),
+                        user=str(revision.get("user", "")),
+                        comment=str(revision.get("comment", "")),
+                        size=int(revision.get("size", 0)),
+                        tags=tuple(str(tag) for tag in revision.get("tags", [])),
+                    )
+                )
+                if len(revisions) >= limit:
+                    break
+            api_continue = data.get("continue") if isinstance(data, dict) else None
+            if len(revisions) >= limit or not isinstance(api_continue, dict):
+                break
+            rvcontinue = api_continue.get("rvcontinue")
+            if not rvcontinue:
+                break
+            continuation = {"rvcontinue": str(rvcontinue)}
+        return HistoryResult(title=page_title, pageid=pageid, revisions=tuple(revisions))
+
+    def fetch(self, title: str, oldid: int | None = None) -> WikiPage:
         """
         获取Wiki页面，优先使用API
 
@@ -309,9 +421,13 @@ class WikiFetcher:
             PageNotFoundError: API 和 HTML 都返回 404
             WikiAPIError: API 和 HTML 都返回异常
         """
+        oldid = _validate_oldid(oldid)
         rendered_variant = self._rendered_variant()
         if rendered_variant:
-            return self.fetch_rendered_variant(title, rendered_variant)
+            return self.fetch_rendered_variant(title, rendered_variant, oldid=oldid)
+        if oldid is not None:
+            # 历史版本查询失败时不能降级到最新版 HTML，否则会静默返回错版本。
+            return self.fetch_via_api(title, oldid=oldid)
 
         # 优先尝试 API
         try:
@@ -354,6 +470,7 @@ class WikiFetcher:
         titles: list[str],
         max_workers: int = 4,
         on_progress: Callable[[str, WikiPage | Exception | None], None] | None = None,
+        oldids: list[int | None] | None = None,
     ) -> list[WikiPage | Exception | None]:
         """
         并发获取多个页面；保持输入顺序；失败位置保留原始异常对象
@@ -366,9 +483,16 @@ class WikiFetcher:
         Returns:
             与输入等长的列表，失败位置为原始异常对象
         """
+        if oldids is not None and len(oldids) != len(titles):
+            raise InvalidInputError("oldids 长度必须与 titles 相同")
         results: list[WikiPage | Exception | None] = [None] * len(titles)
         with ThreadPoolExecutor(max_workers=max_workers) as ex:
-            future_to_idx = {ex.submit(self.fetch, t): i for i, t in enumerate(titles)}
+            future_to_idx = {}
+            for i, title in enumerate(titles):
+                if oldids is None:
+                    future_to_idx[ex.submit(self.fetch, title)] = i
+                else:
+                    future_to_idx[ex.submit(self.fetch, title, oldids[i])] = i
             for future in as_completed(future_to_idx):
                 i = future_to_idx[future]
                 try:
@@ -381,15 +505,15 @@ class WikiFetcher:
         return results
 
 
-def parse_url(url: str) -> tuple[str, str]:
+def parse_url_info(url: str) -> ParsedWikiURL:
     """
-    从URL中解析出语言和页面标题
+    从 URL 解析语言、页面标题和可选 oldid（query 中 ``oldid=...``）。
 
     Args:
         url: Wiki页面URL
 
     Returns:
-        (lang, title) 元组
+        ParsedWikiURL
 
     Raises:
         InvalidInputError: URL 不被识别
@@ -415,4 +539,17 @@ def parse_url(url: str) -> tuple[str, str]:
         title = path.lstrip("/")
     if not title.strip():
         raise InvalidInputError(f"Unrecognized URL: {url}")
-    return lang, title
+    oldid_values = parse_qs(parts.query, keep_blank_values=True).get("oldid")
+    oldid = None
+    if oldid_values:
+        raw_oldid = oldid_values[-1].strip()
+        if len(oldid_values) != 1 or not raw_oldid.isdigit() or int(raw_oldid) < 1:
+            raise InvalidInputError(f"URL 中的 oldid 必须是单个正整数: {url}")
+        oldid = int(raw_oldid)
+    return ParsedWikiURL(lang=lang, title=title, oldid=oldid)
+
+
+def parse_url(url: str) -> tuple[str, str]:
+    """兼容入口：返回 (lang, title)；需要 oldid 时使用 parse_url_info。"""
+    parsed = parse_url_info(url)
+    return parsed.lang, parsed.title

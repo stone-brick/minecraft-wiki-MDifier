@@ -277,6 +277,29 @@ items = [
 result = convert_many(items, lang="en")
 ```
 
+### Historical revisions
+
+```python
+from minecraft_wiki_mdifier import compare_revisions, convert_detailed, history
+
+entries = history("Java Edition protocol/Packets", lang="en", limit=20)
+print(entries.revisions[0].revid, entries.revisions[0].timestamp)
+
+old = convert_detailed(
+    "https://minecraft.wiki/w/Java_Edition_protocol/Packets?oldid=3447129"
+)
+same = convert_detailed("Java Edition protocol/Packets", lang="en", oldid=3447129)
+diff = compare_revisions("Java Edition protocol/Packets", 3445844, 3447129, lang="en")
+```
+
+```bash
+mdifier history "Java Edition protocol/Packets" -l en --json
+mdifier convert "Java Edition protocol/Packets" -l en --oldid 3447129 --detail
+mdifier compare "Java Edition protocol/Packets" 3445844 3447129 -l en -o change.diff
+```
+
+`history()` returns `HistoryResult(title, pageid, revisions)`; each `RevisionInfo` has `revid`, `parentid`, `timestamp`, `user`, `comment`, `size`, and `tags`. `convert(..., oldid=...)` and `?oldid=` URLs return the requested revision and expose its actual `revid`. Historical HTML variants are supported. Old pages are expanded with current templates, so exact historical rendering is not guaranteed.
+
 ## Advanced Usage
 
 ### Custom Template Markers

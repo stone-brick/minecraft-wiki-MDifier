@@ -6,6 +6,8 @@
     mdifier convert "页面标题" -o x.md    # 输出到文件
     mdifier convert "https://zh.minecraft.wiki/页面"  # URL方式
     mdifier search "关键词"              # 搜索页面
+    mdifier history "页面"               # 查看历史版本
+    mdifier compare "页面" OLDID NEWID   # 比较历史版本
 """
 
 import re
@@ -28,7 +30,14 @@ from minecraft_wiki_mdifier.exceptions import (
     InvalidInputError,
     PageNotFoundError,
 )
-from minecraft_wiki_mdifier.lib import convert, convert_detailed, convert_many, search
+from minecraft_wiki_mdifier.lib import (
+    compare_revisions,
+    convert,
+    convert_detailed,
+    convert_many,
+    history,
+    search,
+)
 from minecraft_wiki_mdifier.wiki import LANG_CONFIG
 
 from . import __version__
@@ -108,12 +117,19 @@ def main():
     default=None,
     help="语言变体（如 zh-cn、zh-tw、zh-hk；None 则使用配置文件默认值）",
 )
+@click.option(
+    "--oldid",
+    type=click.IntRange(min=1),
+    default=None,
+    help="历史 revision id（也可直接在 URL 中传 ?oldid=...）",
+)
 def convert_cmd(
     title_or_url: str,
     output: str | None,
     lang: str | None,
     detail: bool,
     variant: str | None,
+    oldid: int | None,
 ):
     """
     转换Wiki页面为Markdown
@@ -132,19 +148,22 @@ def convert_cmd(
         if detail:
             import json
 
-            result = convert_detailed(title_or_url, lang=lang, variant=resolved_variant)
+            result = convert_detailed(
+                title_or_url, lang=lang, variant=resolved_variant, oldid=oldid
+            )
             content = json.dumps(
                 {
                     "title": result.title,
                     "markdown": result.markdown,
                     "source": result.source,
                     "templates": result.templates,
+                    "revid": getattr(result, "revid", None),
                 },
                 ensure_ascii=False,
                 indent=2,
             )
         else:
-            content = convert(title_or_url, lang=lang, variant=resolved_variant)
+            content = convert(title_or_url, lang=lang, variant=resolved_variant, oldid=oldid)
 
         if output:
             try:
@@ -229,6 +248,122 @@ def search_cmd(query: str, lang: str | None, num: int):
         sys.exit(EXIT_TEMPFAIL)
     except Exception as e:
         click.secho(f"错误: {e}", fg="red", err=True)
+        sys.exit(EXIT_SOFTWARE)
+
+
+@main.command(name="history")
+@click.argument("title_or_url", type=str)
+@click.option(
+    "-l",
+    "--lang",
+    type=click.Choice(LANGUAGES, case_sensitive=False),
+    default=None,
+    help="语言（None 则 URL 用链接语言、普通标题用配置默认值）",
+)
+@click.option(
+    "-n",
+    "--limit",
+    type=click.IntRange(1, 500),
+    default=20,
+    help="返回最近的历史版本数量（1–500，默认 20）",
+)
+@click.option("--json", "as_json", is_flag=True, help="输出 JSON（适合程序/MCP 使用）")
+def history_cmd(title_or_url: str, lang: str | None, limit: int, as_json: bool):
+    """读取页面历史版本列表（新到旧）。"""
+    try:
+        result = history(title_or_url, lang=lang, limit=limit)
+        if as_json:
+            import json
+            from dataclasses import asdict
+
+            click.echo(
+                json.dumps(
+                    {
+                        "title": result.title,
+                        "pageid": result.pageid,
+                        "revisions": [asdict(revision) for revision in result.revisions],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
+        click.echo(f"{result.title} (pageid={result.pageid})")
+        for revision in result.revisions:
+            comment = " ".join(revision.comment.split())
+            click.echo(
+                f"{revision.revid}\t{revision.timestamp}\t{revision.user}\t"
+                f"{revision.size}\t{comment}"
+            )
+    except InvalidInputError as exc:
+        click.secho(f"错误: {exc}", fg="red", err=True)
+        sys.exit(EXIT_USAGE)
+    except PageNotFoundError as exc:
+        click.secho(f"页面未找到: {exc}", fg="red", err=True)
+        sys.exit(EXIT_DATAERR)
+    except FetchError as exc:
+        click.secho(f"网络错误: {exc}", fg="red", err=True)
+        sys.exit(EXIT_TEMPFAIL)
+    except Exception as exc:
+        click.secho(f"未知错误: {type(exc).__name__}: {exc}", fg="red", err=True)
+        sys.exit(EXIT_SOFTWARE)
+
+
+@main.command(name="compare")
+@click.argument("title_or_url", type=str)
+@click.argument("from_revid", type=click.IntRange(min=1))
+@click.argument("to_revid", type=click.IntRange(min=1))
+@click.option(
+    "-l",
+    "--lang",
+    type=click.Choice(LANGUAGES, case_sensitive=False),
+    default=None,
+    help="语言（None 则 URL 用链接语言、普通标题用配置默认值）",
+)
+@click.option(
+    "--variant",
+    type=str,
+    default=None,
+    help="语言变体（如 zh-cn、zh-tw、zh-hk；None 则使用配置文件默认值）",
+)
+@click.option("-o", "--output", type=click.Path(), default=None, help="diff 输出文件")
+def compare_cmd(
+    title_or_url: str,
+    from_revid: int,
+    to_revid: int,
+    lang: str | None,
+    variant: str | None,
+    output: str | None,
+):
+    """比较同一页面的两个历史版本（分别转换为 Markdown 后 unified diff）。"""
+    try:
+        result = compare_revisions(
+            title_or_url,
+            from_revid,
+            to_revid,
+            lang=lang,
+            variant=variant,
+        )
+        if output:
+            path = Path(output).resolve()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(result.diff, encoding="utf-8")
+            click.echo(f"已保存到: {path}")
+        elif result.diff:
+            click.echo(result.diff)
+        else:
+            click.echo("两个版本转换后的 Markdown 无差异")
+    except InvalidInputError as exc:
+        click.secho(f"错误: {exc}", fg="red", err=True)
+        sys.exit(EXIT_USAGE)
+    except PageNotFoundError as exc:
+        click.secho(f"页面未找到: {exc}", fg="red", err=True)
+        sys.exit(EXIT_DATAERR)
+    except FetchError as exc:
+        click.secho(f"网络错误: {exc}", fg="red", err=True)
+        sys.exit(EXIT_TEMPFAIL)
+    except Exception as exc:
+        click.secho(f"未知错误: {type(exc).__name__}: {exc}", fg="red", err=True)
         sys.exit(EXIT_SOFTWARE)
 
 

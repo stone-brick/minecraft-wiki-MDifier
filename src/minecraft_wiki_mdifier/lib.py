@@ -7,6 +7,7 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from difflib import unified_diff
 from itertools import count
 
 from minecraft_wiki_mdifier._validators import validate_lang
@@ -15,7 +16,13 @@ from minecraft_wiki_mdifier.config import load_config
 from minecraft_wiki_mdifier.converter import MarkdownConverter
 from minecraft_wiki_mdifier.documents import DocumentKind
 from minecraft_wiki_mdifier.exceptions import InvalidInputError
-from minecraft_wiki_mdifier.wiki import WikiFetcher, WikiPage, parse_url
+from minecraft_wiki_mdifier.wiki import (
+    HistoryResult,
+    RevisionInfo,
+    WikiFetcher,
+    WikiPage,
+    parse_url_info,
+)
 
 # 模块级配置（进程生命周期内缓存一次）
 _config = load_config()
@@ -29,21 +36,41 @@ class ConvertResult:
     markdown: str  # Markdown内容
     source: str  # 数据来源 "api" 或 "html"
     templates: dict  # 提取的模板数据
+    revid: int | None = None  # 实际获取的 revision id
 
 
-def _resolve_and_fetch(
-    title_or_url: str, lang: str | None, variant: str | None = None
-) -> tuple[WikiPage, str]:
-    """共享的 lang 验证 + URL 解析 + fetch。返回 (page, resolved_lang)。"""
+def _resolve_target(
+    title_or_url: str,
+    lang: str | None,
+    variant: str | None,
+    oldid: int | None = None,
+) -> tuple[str, str, str | None, int | None]:
     if title_or_url.startswith("http"):
-        parsed_lang, title = parse_url(title_or_url)
-        resolved_lang = lang if lang is not None else parsed_lang
+        parsed = parse_url_info(title_or_url)
+        title = parsed.title
+        resolved_lang = lang if lang is not None else parsed.lang
+        resolved_oldid = oldid if oldid is not None else parsed.oldid
     else:
         title = title_or_url
         resolved_lang = lang if lang is not None else _config.get("lang", "zh")
+        resolved_oldid = oldid
     validate_lang(resolved_lang)
-    fetcher = WikiFetcher(lang=resolved_lang, variant=variant)
-    page = fetcher.fetch(title)
+    resolved_variant = variant if variant is not None else _config.get("variant")
+    return title, resolved_lang, resolved_variant, resolved_oldid
+
+
+def _resolve_and_fetch(
+    title_or_url: str,
+    lang: str | None,
+    variant: str | None = None,
+    oldid: int | None = None,
+) -> tuple[WikiPage, str]:
+    """共享的 lang 验证 + URL 解析 + fetch。返回 (page, resolved_lang)。"""
+    title, resolved_lang, resolved_variant, resolved_oldid = _resolve_target(
+        title_or_url, lang, variant, oldid
+    )
+    fetcher = WikiFetcher(lang=resolved_lang, variant=resolved_variant)
+    page = fetcher.fetch(title, oldid=resolved_oldid)
     return page, resolved_lang
 
 
@@ -52,6 +79,7 @@ def convert(
     lang: str | None = None,
     template_cache: dict | None = None,
     variant: str | None = None,
+    oldid: int | None = None,
 ) -> str:
     """
     将Minecraft Wiki页面转换为Markdown
@@ -64,6 +92,7 @@ def convert(
         template_cache: 跨调用共享的内存缓存；注入时默认不写盘，
             None 则使用跨进程持久缓存
         variant: 语言变体（None 则使用配置文件默认值）
+        oldid: 历史 revision id（None 则优先取 URL 的 oldid，否则最新版）
 
     Returns:
         Markdown格式字符串
@@ -78,8 +107,8 @@ def convert(
         >>> convert("钻石", template_cache=shared)
         >>> convert("铁锭", template_cache=shared)  # 共享
     """
+    page, resolved_lang = _resolve_and_fetch(title_or_url, lang, variant, oldid)
     resolved_variant = variant if variant is not None else _config.get("variant")
-    page, resolved_lang = _resolve_and_fetch(title_or_url, lang, resolved_variant)
     use_persistent = template_cache is None and page.kind is DocumentKind.WIKITEXT
     if use_persistent:
         cache = get_or_load_persistent_cache()
@@ -101,6 +130,7 @@ def convert_detailed(
     title_or_url: str,
     lang: str | None = None,
     variant: str | None = None,
+    oldid: int | None = None,
 ) -> ConvertResult:
     """
     将Minecraft Wiki页面转换为Markdown，并返回详细信息
@@ -109,6 +139,7 @@ def convert_detailed(
         title_or_url: 页面标题或完整URL
         lang: 语言，'zh'或'en'，None 时 URL 使用链接语言、标题使用配置默认值
         variant: 语言变体（None 则使用配置文件默认值）
+        oldid: 历史 revision id（None 则优先取 URL 的 oldid，否则最新版）
 
     Returns:
         ConvertResult对象，包含标题、Markdown、来源和模板数据
@@ -120,8 +151,8 @@ def convert_detailed(
         >>> print(result.markdown)
         >>> print(result.templates)
     """
+    page, resolved_lang = _resolve_and_fetch(title_or_url, lang, variant, oldid)
     resolved_variant = variant if variant is not None else _config.get("variant")
-    page, resolved_lang = _resolve_and_fetch(title_or_url, lang, resolved_variant)
     converter = MarkdownConverter(
         lang=resolved_lang,
         variant=resolved_variant,
@@ -134,6 +165,7 @@ def convert_detailed(
         markdown=markdown,
         source=page.source,
         templates=converter.expander.get_used_cache(),
+        revid=page.revid,
     )
 
 
@@ -159,6 +191,7 @@ def _convert_one(
         markdown=converter.convert_wiki(page),
         source=page.source,
         templates={},
+        revid=page.revid,
     )
 
 
@@ -207,20 +240,26 @@ def convert_many(
     if not items:
         return BatchConvertResult(results=[], failed=[], unresolved=[])
 
-    # 1. 归一化输入：URL → (lang, title)
-    parsed: list[tuple[str, str]] = []
+    # 1. 归一化输入：URL → (lang, title, oldid)
+    parsed: list[tuple[str, str, int | None]] = []
     for item in items:
         if item.startswith("http"):
-            parsed_lang, title = parse_url(item)
+            parsed_url = parse_url_info(item)
             # 显式语言优先；未显式传 lang 时由 URL 决定站点。
-            parsed.append((lang if lang is not None else parsed_lang, title))
+            parsed.append(
+                (
+                    lang if lang is not None else parsed_url.lang,
+                    parsed_url.title,
+                    parsed_url.oldid,
+                )
+            )
         else:
-            parsed.append((resolved_lang, item))
+            parsed.append((resolved_lang, item, None))
 
     # 2. 按 lang 分组
-    by_lang: dict[str, list[tuple[int, str]]] = {}
-    for idx, (item_lang, title) in enumerate(parsed):
-        by_lang.setdefault(item_lang, []).append((idx, title))
+    by_lang: dict[str, list[tuple[int, str, int | None]]] = {}
+    for idx, (item_lang, title, oldid) in enumerate(parsed):
+        by_lang.setdefault(item_lang, []).append((idx, title, oldid))
 
     # 默认 converter 工厂
     def default_factory(
@@ -247,10 +286,11 @@ def convert_many(
         # 用用户工厂或默认工厂创建 converter
         cache = template_cache if template_cache is not None else get_or_load_persistent_cache()
         converter = factory(group_lang, resolved_variant, cache)
-        titles = [t for _, t in group]
+        titles = [t for _, t, _ in group]
+        oldids = [oldid for _, _, oldid in group]
 
         # 跨页并发抓取
-        pages = fetcher.fetch_many(titles, max_workers=resolved_workers)
+        pages = fetcher.fetch_many(titles, max_workers=resolved_workers, oldids=oldids)
         used_template_cache = used_template_cache or any(
             isinstance(page, WikiPage) and page.kind is DocumentKind.WIKITEXT for page in pages
         )
@@ -259,7 +299,7 @@ def convert_many(
         with ThreadPoolExecutor(max_workers=2) as ex:
             future_map = {
                 ex.submit(_convert_one, converter, page, t): (i, t)
-                for (i, t), page in zip(group, pages, strict=True)
+                for (i, t, _), page in zip(group, pages, strict=True)
             }
             for future in as_completed(future_map):
                 if converter._cancelled:
@@ -315,11 +355,78 @@ def search(query: str, lang: str | None = None, limit: int = 10) -> list[dict]:
     return fetcher.search(query, limit=limit)
 
 
+def history(title_or_url: str, lang: str | None = None, limit: int = 50) -> HistoryResult:
+    """读取页面历史元数据（新到旧），不会返回 revision 正文。"""
+    title, resolved_lang, _variant, _oldid = _resolve_target(title_or_url, lang, None)
+    fetcher = WikiFetcher(lang=resolved_lang)
+    return fetcher.fetch_history(title, limit=limit)
+
+
+@dataclass(frozen=True)
+class CompareResult:
+    """两个同一页面 revision 的 Markdown 差异。"""
+
+    title: str
+    from_revid: int
+    to_revid: int
+    diff: str
+    from_markdown: str
+    to_markdown: str
+
+
+def compare_revisions(
+    title_or_url: str,
+    from_revid: int,
+    to_revid: int,
+    lang: str | None = None,
+    variant: str | None = None,
+) -> CompareResult:
+    """分别转换两个 oldid，并返回 unified diff 与两边 Markdown。"""
+    title, resolved_lang, resolved_variant, _url_oldid = _resolve_target(
+        title_or_url, lang, variant
+    )
+    from_result = convert_detailed(
+        title, lang=resolved_lang, variant=resolved_variant, oldid=from_revid
+    )
+    to_result = convert_detailed(
+        title, lang=resolved_lang, variant=resolved_variant, oldid=to_revid
+    )
+    if from_result.title != to_result.title:
+        raise InvalidInputError(
+            f"两个 revision 不属于同一页面: {from_result.title!r} != {to_result.title!r}"
+        )
+    from_lines = from_result.markdown.splitlines()
+    to_lines = to_result.markdown.splitlines()
+    diff_lines = list(
+        unified_diff(
+            from_lines,
+            to_lines,
+            fromfile=f"oldid={from_result.revid or from_revid}",
+            tofile=f"oldid={to_result.revid or to_revid}",
+            lineterm="",
+        )
+    )
+    diff = "\n".join(diff_lines) + ("\n" if diff_lines else "")
+    return CompareResult(
+        title=from_result.title,
+        from_revid=from_result.revid or from_revid,
+        to_revid=to_result.revid or to_revid,
+        diff=diff,
+        from_markdown=from_result.markdown,
+        to_markdown=to_result.markdown,
+    )
+
+
 __all__ = [
     "BatchConvertResult",
+    "CompareResult",
     "ConvertResult",
+    "HistoryResult",
+    "RevisionInfo",
+    "compare_revisions",
     "convert",
     "convert_detailed",
     "convert_many",
+    "history",
     "search",
 ]
