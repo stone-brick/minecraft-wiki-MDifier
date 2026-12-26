@@ -33,12 +33,10 @@ _VARIANT_HTML_NOISE_SELECTORS = (
     "img",
     "figure",
     ".mw-file-description",
-    ".mw-references-wrap",
-    ".reflist",
-    "sup.reference",
     ".noprint",
     "[hidden]",
 )
+_REFERENCE_NOISE_SELECTORS = (".mw-references-wrap", ".reflist", "sup.reference")
 
 
 def html_to_markdown(html: str, lang: str, parser: TemplateHtmlParser) -> str:
@@ -61,6 +59,9 @@ def html_to_markdown(html: str, lang: str, parser: TemplateHtmlParser) -> str:
         else:
             mcui.replace_with(NavigableString(f"\n\n```text\n{text}\n```\n\n"))
 
+    # 引用定义会在噪声清理时被移除；先保留快照供表格脚注使用。
+    reference_root = BeautifulSoup(str(root), "html.parser")
+    # 先删导航框/目录等结构噪声（也避免把 navbox 表格转成 Markdown）。
     for selector in _VARIANT_HTML_NOISE_SELECTORS:
         for node in list(root.select(selector)):
             if getattr(node, "attrs", None) is not None:
@@ -77,18 +78,26 @@ def html_to_markdown(html: str, lang: str, parser: TemplateHtmlParser) -> str:
 
     # 通用 markdownify 对嵌套表/跨行列 HTML 表格不可靠；在 DOM 上复用已经
     # 过测试的矩形矩阵渲染器，再以占位符交给 markdownify。外层表先处理，
-    # 嵌套表随外层一起展平，保证最终仍是合法 Markdown 表格。
+    # 嵌套表随外层一起展平，保证最终仍是合法 Markdown 表格。引用文本来自
+    # 清理前快照，单元格里的 sup.reference 在此之后才统一清除。
     placeholders: dict[str, str] = {}
     for table_index, table in enumerate(list(root.find_all("table"))):
         if getattr(table, "attrs", None) is None:
             continue
-        rows = parser.parse_table(table, "table")
-        if not rows:
+        parsed_table = parser.parse_table_rich(table, "table", scope=reference_root)
+        if not parsed_table.rows:
             table.decompose()
             continue
         token = f"MDIFIERHTMLTABLE{table_index}TOKEN"
-        placeholders[token] = render_markdown_table(rows).strip()
+        placeholders[token] = render_markdown_table(
+            parsed_table.rows, parsed_table.footnotes
+        ).strip()
         table.replace_with(NavigableString(f"\n\n{token}\n\n"))
+
+    for selector in _REFERENCE_NOISE_SELECTORS:
+        for node in list(root.select(selector)):
+            if getattr(node, "attrs", None) is not None:
+                node.decompose()
 
     rendered = md(str(root), heading_style="atx", bullet_char="-")
     for token, table_markdown in placeholders.items():

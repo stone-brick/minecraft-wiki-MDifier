@@ -1,7 +1,36 @@
-from minecraft_wiki_mdifier.rendering.markdown_layout import normalize_markdown_layout
+from minecraft_wiki_mdifier.rendering.markdown_layout import (
+    normalize_markdown_layout,
+    normalize_markdown_links,
+)
 
 
 class TestMarkdownLayout:
+    def test_internal_links_are_relative_and_external_links_absolute(self):
+        text = (
+            "[Iron](https://minecraft.wiki/w/Iron_Ingot#Usage) "
+            "[中文](https://minecraft.wiki/wiki/%E9%93%81%E9%94%AD) "
+            "[完](https://minecraft.wiki/w/Page_(x)) "
+            "[站外](https://example.com/a) [协议](//example.org/b) "
+            "![图](https://minecraft.wiki/images/x.png)"
+        )
+        assert normalize_markdown_links(text, "en") == (
+            "[Iron](Iron_Ingot#Usage) [中文](铁锭) [完](Page_(x)) "
+            "[站外](https://example.com/a) [协议](https://example.org/b) "
+            "![图](https://minecraft.wiki/images/x.png)"
+        )
+
+    def test_relative_short_urls_are_normalized_only_for_current_site(self):
+        text = "[a](/w/Iron_Ingot) [b](/wiki/Iron_Ingot) [c](https://zh.minecraft.wiki/w/铁锭)"
+        assert normalize_markdown_links(text, "en") == (
+            "[a](Iron_Ingot) [b](Iron_Ingot) [c](https://zh.minecraft.wiki/w/铁锭)"
+        )
+
+    def test_link_normalization_skips_code_in_layout_normalization(self):
+        text = "`[x](https://minecraft.wiki/w/Iron_Ingot)`\n\n```text\n[y](https://minecraft.wiki/w/X)\n```\n"
+        result = normalize_markdown_layout(text, "en")
+        assert "`[x](https://minecraft.wiki/w/Iron_Ingot)`" in result
+        assert "[y](https://minecraft.wiki/w/X)" in result
+
     def test_collapses_excess_blank_lines_but_keeps_paragraph_break(self):
         text = "First paragraph.\n\n\n\nSecond paragraph.\n\n\n\n\nThird.\n"
         assert normalize_markdown_layout(text) == (

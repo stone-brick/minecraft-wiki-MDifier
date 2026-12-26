@@ -54,7 +54,7 @@ class TestNormalizeRawHtml:
         )
         result = normalize_raw_html(markdown, "zh", TemplateHtmlParser())
         assert "| Name | Value |" in result
-        assert "| Link | Bold<br/>line |" in result
+        assert "| [Link](x) | **Bold**<br/>line |" in result
 
     def test_html_table_with_fenced_code_text_in_a_cell_is_still_normalized(self):
         markdown = (

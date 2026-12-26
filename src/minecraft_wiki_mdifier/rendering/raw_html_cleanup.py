@@ -60,11 +60,11 @@ def _render_table(raw_html: str, lang: str, parser: TemplateHtmlParser) -> str:
     table = soup.find("table")
     if table is None:
         return raw_html
-    rows = parser.parse_table(table, "table")
-    if not rows:
+    parsed_table = parser.parse_table_rich(table, "table", scope=soup)
+    if not parsed_table.rows:
         caption = table.find("caption")
         return f"\n\n{caption.get_text(' ', strip=True)}\n\n" if caption else ""
-    rendered = render_markdown_table(rows)
+    rendered = render_markdown_table(parsed_table.rows, parsed_table.footnotes)
     caption = table.find("caption")
     if caption:
         caption_text = caption.get_text(" ", strip=True)

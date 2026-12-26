@@ -16,10 +16,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 兼容旧历史页面中缺少结束引号的表格起始行（`{| class="wikitable`），避免 Pandoc 因 MediaWiki 旧语法宽容差异退出 64。
 - 可读性：Pandoc 使用 `--wrap=none` 并增加最终 Markdown 布局归一化，英文/日文正文不再被窗口宽度拆碎；压缩多余空行、删除空模板围栏与 `-{}-` 等空语言转换标记（保护 fenced/inline code 与 Markdown 硬换行）。
 - 表格单元格只把真实 `<br>`、块级边界当作换行，inline 链接/上标不再变成 `<br/>`；移除新版 `LootChestItem` 展开 HTML 里隐藏的 `chest-json` 调试载荷。
+- 链接策略统一：当前站点正文超链接使用相对标题（保留 `#fragment` 与查询），站外链接保持/补为绝对 URL；图片资源 URL 保持绝对。
+- 删除 `Navbox` 导航框、`.toc`、`.catlinks`、`.printfooter` 等大体积导航/外围内容，保留相邻正文。
+- 表格富文本保留加粗、斜体、链接、行内代码等可读修饰；`sup.reference` 转为表内脚注标记，从展开 HTML 的 `ol.references` 提取引用文本放在表格后，并去掉仅承载引用的 Infobox Notes 页脚行。
 
 ### Changed
 
-- 模板展开结果缓存键加入 `TEMPLATE_RESULT_CACHE_VERSION`（当前 `v2`），升级后不会继续复用旧解析器生成的噪声表格矩阵。
+- 模板展开结果缓存键加入 `TEMPLATE_RESULT_CACHE_VERSION`（当前 `v3`），升级后不会继续复用旧解析器生成的纯文本表格/噪声矩阵。
 
 ## [0.2.0] - 2026-12-26
 

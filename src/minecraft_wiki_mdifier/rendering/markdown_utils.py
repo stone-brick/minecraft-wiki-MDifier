@@ -27,8 +27,20 @@ def resolve_language_markup(text: str, lang: str) -> str:
     return pattern.sub(replace, text)
 
 
-def render_markdown_table(table: list[list[str]]) -> str:
-    """把不齐的矩形/锯齿表格补齐为合法 GFM 表格。"""
+def format_footnote_definitions(footnotes: list[tuple[str, str]] | None) -> str:
+    if not footnotes:
+        return ""
+    definitions: list[str] = []
+    for label, text in footnotes:
+        definition = re.sub(r"\s*\n\s*", " ", str(text)).strip()
+        definitions.append(f"[^{label}]: {definition}")
+    return "\n".join(definitions)
+
+
+def render_markdown_table(
+    table: list[list[str]], footnotes: list[tuple[str, str]] | None = None
+) -> str:
+    """把不齐的矩形/锯齿表格补齐为合法 GFM 表格，并在表后输出脚注定义。"""
     if not table or not any(table):
         return ""
     width = max(len(row) for row in table)
@@ -38,10 +50,13 @@ def render_markdown_table(table: list[list[str]]) -> str:
     ]
 
     def format_cell(cell: str) -> str:
-        return str(cell).replace("\n", "<br/>").replace("|", "\\|")
+        return str(cell).replace("\r\n", "\n").replace("\n", "<br/>").replace("|", "\\|")
 
     lines = ["| " + " | ".join(format_cell(cell) for cell in row) + " |" for row in normalized]
     lines.insert(1, "| " + " | ".join(["---"] * width) + " |")
+    if footnotes:
+        lines.append("")
+        lines.append(format_footnote_definitions(footnotes))
     return "\n".join(lines)
 
 

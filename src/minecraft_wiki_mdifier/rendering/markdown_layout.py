@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote, urlsplit
 
 from minecraft_wiki_mdifier.rendering.markdown_utils import resolve_language_markup
+from minecraft_wiki_mdifier.wiki import LANG_CONFIG, SITE_LANGS
 
 
 def code_ranges(text: str) -> list[tuple[int, int]]:
@@ -40,6 +42,107 @@ def inside_code(position: int, ranges: list[tuple[int, int]]) -> bool:
     return any(start <= position < end for start, end in ranges)
 
 
+def _decode_non_ascii(value: str) -> str:
+    return re.sub(
+        r"(?:%[89A-Fa-f][0-9A-Fa-f])+",
+        lambda match: unquote(match.group(0)),
+        value,
+    )
+
+
+def _is_image_link(text: str, close_bracket: int) -> bool:
+    depth = 0
+    for index in range(close_bracket, -1, -1):
+        if index > 0 and text[index - 1] == "\\":
+            continue
+        if text[index] == "]":
+            depth += 1
+        elif text[index] == "[":
+            depth -= 1
+            if depth == 0:
+                return index > 0 and text[index - 1] == "!"
+    return False
+
+
+def _normalize_destination(destination: str, lang: str) -> str:
+    if not destination or destination.startswith(("#", "mailto:", "tel:")):
+        return destination
+    candidate = f"https:{destination}" if destination.startswith("//") else destination
+    parts = urlsplit(candidate)
+    if parts.scheme.lower() in ("http", "https") and parts.hostname:
+        host = parts.hostname.lower().rstrip(".")
+        base_host = str(urlsplit(str(LANG_CONFIG[lang]["static_base"])).hostname or "").lower()
+        if SITE_LANGS.get(host) == lang or host == base_host:
+            for prefix in ("/w/", "/wiki/"):
+                if parts.path.startswith(prefix):
+                    relative = _decode_non_ascii(parts.path[len(prefix) :])
+                    if parts.query:
+                        relative += f"?{parts.query}"
+                    if parts.fragment:
+                        relative += f"#{parts.fragment}"
+                    return relative
+            return destination
+        if destination.startswith("//"):
+            return f"https:{destination}"
+        return destination
+    for prefix in ("/w/", "/wiki/"):
+        if destination.startswith(prefix):
+            return _decode_non_ascii(destination[len(prefix) :])
+    return destination
+
+
+def normalize_markdown_links(text: str, lang: str) -> str:
+    """站内超链接用相对标题，站外 URL 保持绝对；图片 URL 不改动。"""
+    replacements: list[tuple[int, int, str]] = []
+    cursor = 0
+    while True:
+        marker = text.find("](", cursor)
+        if marker < 0:
+            break
+        if marker > 0 and text[marker - 1] == "\\":
+            cursor = marker + 2
+            continue
+        close_bracket = marker
+        start = marker + 2
+        depth = 1
+        index = start
+        while index < len(text) and depth:
+            char = text[index]
+            if char == "\\":
+                index += 2
+                continue
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            index += 1
+        if depth:
+            break
+        cursor = index
+        if _is_image_link(text, close_bracket):
+            continue
+        inner = text[start : index - 1]
+        if not inner:
+            continue
+        wrap_angle = inner.startswith("<") and ">" in inner
+        if wrap_angle:
+            end = inner.index(">")
+            destination = inner[1:end]
+        else:
+            match = re.search(r"\s", inner)
+            end = match.start() if match else len(inner)
+            destination = inner[:end]
+        normalized = _normalize_destination(destination, lang)
+        if normalized != destination:
+            wrapped = f"<{normalized}>" if wrap_angle else normalized
+            replacements.append(
+                (start, start + len(destination) + (2 if wrap_angle else 0), wrapped)
+            )
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
 def _mask_code(markdown: str) -> tuple[str, list[tuple[str, str]]]:
     """把代码片段替换成不含换行的唯一 token，布局清理之后原样还原。"""
     text = markdown.replace("\r\n", "\n").replace("\r", "\n")
@@ -72,6 +175,21 @@ def _mask_code(markdown: str) -> tuple[str, list[tuple[str, str]]]:
 
 def _normalize_layout(masked: str, lang: str) -> str:
     text = resolve_language_markup(masked, lang)
+    text = normalize_markdown_links(text, lang)
+
+    # 同一引用可能出现在多张表中（标签由引用与文本确定）；只保留首个定义。
+    seen_table_refs: set[str] = set()
+    kept_lines: list[str] = []
+    for line in text.split("\n"):
+        match = re.match(r"^\[\^(table-ref-[^\]]+)\]:", line)
+        if match:
+            label = match.group(1)
+            if label in seen_table_refs:
+                continue
+            seen_table_refs.add(label)
+        kept_lines.append(line)
+    text = "\n".join(kept_lines)
+
     lines = text.split("\n")
     cleaned: list[str] = []
     for line in lines:

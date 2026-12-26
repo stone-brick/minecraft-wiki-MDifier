@@ -25,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 # 展开结果包含已解析的 table 矩阵；提取规则变化时必须换命名空间，
 # 否则持久缓存会让旧结果继续生效。
-TEMPLATE_RESULT_CACHE_VERSION = "v2"
+TEMPLATE_RESULT_CACHE_VERSION = "v3"
 
 
 def _encode_cache_value(v: str) -> str:

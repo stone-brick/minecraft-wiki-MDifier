@@ -7,11 +7,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+from markdownify import markdownify as md
 
 from minecraft_wiki_mdifier.formatters import MinecraftColorFormatter
 
@@ -70,6 +74,13 @@ _CELL_BLOCK_TAGS = {
     "ul",
 }
 _CELL_IGNORED_TAGS = {"noscript", "script", "style"}
+_NAVIGATION_SELECTORS = (
+    ".navbox",
+    ".navbox-inner",
+    ".toc",
+    ".catlinks",
+    ".printfooter",
+)
 
 
 def extract_cell_text(cell) -> str:
@@ -105,6 +116,121 @@ def extract_cell_text(cell) -> str:
     walk(cell)
     lines = [re.sub(r"\s+", " ", line).strip() for line in "".join(parts).split("\n")]
     return "\n".join(line for line in lines if line)
+
+
+@dataclass
+class ParsedTable:
+    rows: list[list[str]]
+    footnotes: list[tuple[str, str]] = field(default_factory=list)
+
+
+class TableReferenceContext:
+    """为一张表收集引用定义，并把 sup.reference 转成表内脚注标记。"""
+
+    def __init__(self, scope, table=None):
+        self.scope = scope
+        self.definitions = self._collect_definitions(scope)
+        self.used: dict[str, str] = {}
+
+    def _collect_definitions(self, scope) -> dict[str, str]:
+        definitions: dict[str, str] = {}
+        for item in scope.find_all("li", id=True):
+            anchor = str(item.get("id") or "")
+            if not anchor.startswith("cite_note-"):
+                continue
+            copy = BeautifulSoup(str(item), "html.parser")
+            for backlink in copy.select(".mw-cite-backlink, .mw-editsection"):
+                backlink.decompose()
+            reference_text = copy.select_one(".reference-text")
+            target = reference_text if reference_text is not None else copy.find("li")
+            if target is None:
+                continue
+            rendered = html_fragment_to_markdown(target)
+            rendered = re.sub(r"\s*\n\s*", " ", rendered).strip()
+            if rendered:
+                definitions[anchor] = rendered
+        return definitions
+
+    def marker(self, sup) -> str | None:
+        href = None
+        link = sup.find("a", href=True)
+        if link is not None:
+            href = str(link.get("href") or "")
+        if not href or not href.startswith("#cite_note-"):
+            return None
+        anchor = unquote(href[1:])
+        text = self.definitions.get(anchor)
+        if text is None:
+            return None
+        safe = re.sub(r"[^A-Za-z0-9_-]+", "-", unquote(anchor).removeprefix("cite_note-"))
+        safe = safe.strip("-")[:60] or "ref"
+        digest = hashlib.sha1(f"{anchor}\0{text}".encode()).hexdigest()[:8]
+        label = f"table-ref-{safe}-{digest}"
+        self.used.setdefault(label, text)
+        return f"[^{label}]"
+
+    def footnote_entries(self) -> list[tuple[str, str]]:
+        return list(self.used.items())
+
+
+def _prepare_cell_fragment(cell, context: TableReferenceContext | None) -> BeautifulSoup:
+    soup = BeautifulSoup(str(cell), "html.parser")
+    root = soup.find(["td", "th"]) or soup
+    for selector in (
+        ".mw-references-wrap",
+        "ol.references",
+        ".reflist",
+        ".mw-editsection",
+        "script",
+        "style",
+        "noscript",
+        ".sprite-file",
+        "img",
+    ):
+        for node in list(root.select(selector)):
+            if getattr(node, "attrs", None) is not None:
+                node.decompose()
+    for sup in list(root.select("sup.reference")):
+        marker = context.marker(sup) if context is not None else None
+        replacement = (
+            marker if marker is not None else re.sub(r"\s+", " ", sup.get_text("", strip=True))
+        )
+        sup.replace_with(NavigableString(replacement))
+    for anchor in list(root.find_all("a", href=True)):
+        anchor.attrs.pop("title", None)
+        if not anchor.get_text(strip=True):
+            anchor.decompose()
+    return soup
+
+
+def html_fragment_to_markdown(fragment, context: TableReferenceContext | None = None) -> str:
+    """把单元格/引用文本 HTML 转为行内 Markdown，保留常见文字修饰与链接。"""
+    if isinstance(fragment, BeautifulSoup):
+        soup = fragment
+        root = soup.find(["td", "th"]) or soup
+    elif isinstance(fragment, Tag) and fragment.name in ("td", "th"):
+        soup = _prepare_cell_fragment(fragment, context)
+        root = soup.find(["td", "th"]) or soup
+    else:
+        wrapper = str(fragment)
+        soup = BeautifulSoup(f"<td>{wrapper}</td>", "html.parser")
+        prepared = _prepare_cell_fragment(soup.td, context)
+        root = prepared.find(["td", "th"]) or prepared
+    content = root.decode_contents() if isinstance(root, Tag) else str(root)
+    rendered = md(
+        content,
+        heading_style="atx",
+        bullet_char="-",
+        escape_underscores=False,
+    )
+    rendered = rendered.replace("\xa0", " ").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in rendered.split("\n")]
+    return "\n".join(line for line in lines if line.strip()).strip()
+
+
+def extract_cell_markdown(cell, context: TableReferenceContext | None = None) -> str:
+    """表格单元格的富文本 Markdown；引用由 context 转为表格后的脚注。"""
+    return html_fragment_to_markdown(cell, context)
 
 
 def _clean_history_text(value: object) -> str:
@@ -158,6 +284,10 @@ class TemplateHtmlParser:
             pre.decompose()
         for tag in container.find_all(["style", "script"]):
             tag.decompose()
+        # 导航框/目录不是条目正文，且体积很大；不要进入转换结果。
+        for selector in _NAVIGATION_SELECTORS:
+            for node in list(container.select(selector)):
+                node.decompose()
         # primary 只用于给通用渲染器提供语义样式名；解析/渲染必须保留整个
         # parser output，不能只取第一个带 class 的后代（它可能只是 hatnote）。
         primary = container.find(class_=lambda c: c and "mw-parser-output" not in c)
@@ -183,11 +313,14 @@ class TemplateHtmlParser:
             "text": container.get_text(separator=" ", strip=True),
             "format": fmt,
             "table": None,
+            "footnotes": [],
             "template_name": template_name,
         }
 
         if fmt in ("infobox_table", "table", "mcui"):
-            result["table"] = self.parse_table(container, fmt, infobox_json)
+            parsed_table = self.parse_table_rich(container, fmt, infobox_json, scope=container)
+            result["table"] = parsed_table.rows
+            result["footnotes"] = parsed_table.footnotes
         return result
 
     def detect_format(self, elem, infobox_json: dict | None = None) -> str:
@@ -287,6 +420,92 @@ class TemplateHtmlParser:
         if table:
             return self.table_to_matrix(table, self._extract_table_cell)
         return []
+
+    @staticmethod
+    def _without_reference_footer_rows(table):
+        """复制表格并去掉只承载引用列表的 Infobox 页脚行。"""
+        working = BeautifulSoup(str(table), "html.parser").find("table")
+        if working is None:
+            return table
+        for row in list(working.find_all("tr")):
+            if row.find_parent("table") is not working:
+                continue
+            if not row.select(".mw-references-wrap, ol.references"):
+                continue
+            copy = BeautifulSoup(str(row), "html.parser").find("tr")
+            for ref in copy.select(".mw-references-wrap, ol.references"):
+                ref.decompose()
+            leftover = re.sub(r"\s+", " ", copy.get_text(" ", strip=True)).strip(" :：")
+            classes = set(row.get("class") or [])
+            if (
+                "infobox-footer" in classes
+                or not leftover
+                or leftover.lower()
+                in (
+                    "notes",
+                    "note",
+                    "references",
+                    "注释",
+                    "註釋",
+                    "參考",
+                    "参考",
+                )
+            ):
+                row.decompose()
+        return working
+
+    def _rich_cell(self, cell, context: TableReferenceContext | None) -> str:
+        mcui = cell.find(class_="mcui")
+        if mcui:
+            return self.parse_mcui(mcui)
+        return extract_cell_markdown(cell, context)
+
+    def parse_table_rich(
+        self,
+        elem,
+        fmt: str,
+        infobox_json: dict | None = None,
+        scope=None,
+    ) -> ParsedTable:
+        """解析含富文本与脚注的表；``table`` 矩阵里的引用是表内脚注标记。"""
+        if fmt == "infobox_table":
+            infobox_rows = elem.find_all(class_="infobox-row")
+            if infobox_rows:
+                context = TableReferenceContext(scope or elem, elem)
+                rows = []
+                for row in infobox_rows:
+                    label = row.find(class_="infobox-row-label")
+                    field = row.find(class_="infobox-row-field")
+                    rows.append(
+                        [
+                            extract_cell_markdown(label, context) if label else "",
+                            extract_cell_markdown(field, context) if field else "",
+                        ]
+                    )
+                return ParsedTable(rows, context.footnote_entries())
+            table = (
+                elem
+                if elem.name == "table" and "infobox-rows" in (elem.get("class") or [])
+                else elem.find("table", class_=lambda c: c and "infobox-rows" in c)
+            )
+            if table:
+                context = TableReferenceContext(scope or elem, table)
+                working = self._without_reference_footer_rows(table)
+                rows = self.table_to_matrix(working, lambda cell: self._rich_cell(cell, context))
+                if rows:
+                    return ParsedTable(rows, context.footnote_entries())
+            if infobox_json:
+                return ParsedTable(self.parse_table(elem, fmt, infobox_json))
+            return ParsedTable([])
+        if fmt == "mcui":
+            return ParsedTable(self.parse_table(elem, fmt, infobox_json))
+        table = elem if elem.name == "table" else elem.find("table")
+        if table:
+            context = TableReferenceContext(scope or elem, table)
+            working = self._without_reference_footer_rows(table)
+            rows = self.table_to_matrix(working, lambda cell: self._rich_cell(cell, context))
+            return ParsedTable(rows, context.footnote_entries())
+        return ParsedTable([])
 
     def _extract_table_cell(self, cell) -> str:
         mcui = cell.find(class_="mcui")

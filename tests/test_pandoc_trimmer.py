@@ -16,6 +16,7 @@ from minecraft_wiki_mdifier.pandoc_trimmer import (
     _unwrap_tc_templates,
     wikitext_to_format,
 )
+from minecraft_wiki_mdifier.rendering.html_extraction import ParsedTable
 from minecraft_wiki_mdifier.rendering.html_page import html_to_markdown
 from minecraft_wiki_mdifier.rendering.markdown_utils import (
     rewrite_wiki_urls as _rewrite_wiki_urls,
@@ -777,10 +778,12 @@ class TestRenderedVariantHtml:
         )
         parser = MagicMock()
         parser.parse_mcui.side_effect = ["[鐵錠|鐵錠|鐵錠] -> 鐵錠", "[A|B] -> C"]
-        parser.parse_table.return_value = [
-            ["材料", "配方"],
-            ["鐵錠", "[鐵錠│鐵錠│鐵錠] -> 鐵錠"],
-        ]
+        parser.parse_table_rich.return_value = ParsedTable(
+            rows=[
+                ["材料", "配方"],
+                ["鐵錠", "[鐵錠│鐵錠│鐵錠] -> 鐵錠"],
+            ]
+        )
 
         result = html_to_markdown(html, "zh", parser)
 
@@ -937,7 +940,7 @@ class TestTableTemplateProtection:
             "<td>one<sup>[1]</sup><br/>two</td></tr></table>"
         )
         result = _render_table_grid({"html": html}, "en")
-        assert "| Iron Ingot | one[1]<br/>two |" in result
+        assert "| [Iron](x) Ingot | one[1]<br/>two |" in result
         assert "Iron<br/>" not in result
 
     def test_table_cell_templates_survive_pandoc_as_tokens(self):

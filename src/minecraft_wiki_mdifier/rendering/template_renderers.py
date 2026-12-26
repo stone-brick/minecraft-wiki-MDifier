@@ -12,8 +12,14 @@ import pypandoc
 from bs4 import BeautifulSoup
 from markdownify import markdownify as md
 
-from minecraft_wiki_mdifier.rendering.html_extraction import extract_cell_text
-from minecraft_wiki_mdifier.rendering.markdown_utils import render_markdown_table
+from minecraft_wiki_mdifier.rendering.html_extraction import (
+    TableReferenceContext,
+    extract_cell_markdown,
+)
+from minecraft_wiki_mdifier.rendering.markdown_utils import (
+    format_footnote_definitions,
+    render_markdown_table,
+)
 from minecraft_wiki_mdifier.rendering.markdown_utils import (
     rewrite_wiki_urls as _rewrite_wiki_urls,
 )
@@ -23,12 +29,6 @@ from minecraft_wiki_mdifier.wiki import LANG_CONFIG
 # 匹配 <span class="sprite-file">...</span>，alt 文本对 AI 无意义
 _SPRITE_FILE_PATTERN = re.compile(
     r'<span class="sprite-file"[^>]*>.*?</span>',
-    re.DOTALL,
-)
-
-# 匹配引用标记 <sup class="reference">...</sup>
-_CITE_BRACKET_PATTERN = re.compile(
-    r'<sup[^>]*class="reference"[^>]*>.*?</sup>',
     re.DOTALL,
 )
 
@@ -68,6 +68,8 @@ def _render_template_to_markdown(expanded: dict, lang: str) -> str:
     # 优先通过模板名专用渲染器查找
     template_name = expanded.get("template_name", "") or expanded.get("name", "") or ""
     key = template_name.lower()
+    if key.startswith("navbox"):
+        return ""
     renderer_name = TEMPLATE_RENDERERS.get(key)
     if not renderer_name:
         fmt = expanded.get("format", "text")
@@ -109,19 +111,16 @@ def _render_template_table(expanded: dict, lang: str) -> str:
     table = expanded.get("table") or []
     if not table or not any(table):
         return expanded.get("text", "")
-    rendered = render_markdown_table(table)
+    rendered = render_markdown_table(table, expanded.get("footnotes"))
     name = expanded.get("template_name") or expanded.get("class")
     if not name:
         return rendered
     return _wrap_template(name, rendered)
 
 
-def _get_cell_text(td) -> str:
-    """获取单元格的纯文本，移除引用标记"""
-    html = str(td)
-    html = _CITE_BRACKET_PATTERN.sub("", html)
-    soup = BeautifulSoup(html, "html.parser")
-    return extract_cell_text(soup)
+def _get_cell_text(td, context: TableReferenceContext | None = None) -> str:
+    """获取单元格富文本 Markdown；引用转成表后脚注。"""
+    return extract_cell_markdown(td, context)
 
 
 def _render_table_grid(expanded: dict, lang: str) -> str:
@@ -141,6 +140,7 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
     table = soup.find("table")
     if not table:
         return _render_html_generic(expanded, lang)
+    context = TableReferenceContext(soup, table)
 
     # 1. 解析所有行（BeautifulSoup 元素）
     all_trs = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
@@ -164,7 +164,7 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
         return _render_html_generic(expanded, lang)
 
     # 3. 建立列定义
-    col_defs = _build_col_defs(header_trs)
+    col_defs = _build_col_defs(header_trs, context)
 
     # 4. 渲染数据行
     col_state = {}  # col_index -> (text, remaining_rows)
@@ -175,7 +175,7 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
         for td in tds:
             row_cells.append(
                 {
-                    "text": _get_cell_text(td),
+                    "text": _get_cell_text(td, context),
                     "colspan": int(td.get("colspan", 1)),
                     "rowspan": int(td.get("rowspan", 1)),
                 }
@@ -194,9 +194,13 @@ def _render_table_grid(expanded: dict, lang: str) -> str:
         lines.append("| " + " | ".join(cells) + " |")
 
     name = expanded.get("template_name") or expanded.get("class")
+    rendered = "\n".join(lines)
+    footnotes = format_footnote_definitions(context.footnote_entries())
+    if footnotes:
+        rendered += "\n\n" + footnotes
     if not name:
-        return "\n".join(lines)
-    return _wrap_template(name, "\n".join(lines))
+        return rendered
+    return _wrap_template(name, rendered)
 
 
 # HTML 引用脚注提取正则：提取 cite_note-xxx-N 对应的脚注文本
@@ -281,7 +285,7 @@ def _render_droptable(expanded: dict, lang: str) -> str:
     return rendered
 
 
-def _build_col_defs(header_trs) -> list[dict]:
+def _build_col_defs(header_trs, context: TableReferenceContext | None = None) -> list[dict]:
     """从任意行数的表头网格生成展平列名，支持 rowspan/colspan 混用。"""
     if not header_trs:
         return []
@@ -296,7 +300,7 @@ def _build_col_defs(header_trs) -> list[dict]:
                 colspan = max(1, int(th.get("colspan", 1)))
             except (TypeError, ValueError):
                 rowspan, colspan = 1, 1
-            text = extract_cell_text(th).replace("\n", " ")
+            text = extract_cell_markdown(th, context).replace("\n", " ")
             for dr in range(rowspan):
                 for dc in range(colspan):
                     occupied.setdefault(
